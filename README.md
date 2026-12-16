@@ -37,7 +37,6 @@ Type `/mac-cleanup`, or ask in plain words, for example:
 - Package manager caches (npm, Homebrew, Gradle, `~/.cache`)
 - Xcode DerivedData and CoreSimulator caches
 - Leftovers of apps confirmed uninstalled (checked in every install location and by bundle ID)
-- Contents of `~/.Trash`
 
 ## Never deleted
 
@@ -50,6 +49,7 @@ Type `/mac-cleanup`, or ask in plain words, for example:
 
 - Downloads, Desktop, Documents, Pictures, Movies, and project folders
 - Duplicates, confirmed by identical `md5` hashes only
+- Emptying `~/.Trash`
 - Any personal document you have not named
 
 ## Files that need sudo

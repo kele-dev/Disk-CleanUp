@@ -38,7 +38,6 @@ These regenerate or belong to apps that are gone. Delete them, then list each wi
 - Package manager caches: `~/.npm/_cacache`, `~/.cache`, `~/Library/Caches/Homebrew` (or `brew cleanup`), `~/.gradle/caches`.
 - Xcode: `~/Library/Developer/Xcode/DerivedData`, `~/Library/Developer/CoreSimulator/Caches`.
 - Leftovers of an app that is confirmed uninstalled (see the check below): its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Preferences/<bundle-id>.plist`. Use exact folder names only. A group container shared by a vendor's apps (such as Adobe or Microsoft `UBF8T346G9.Office`) is a leftover only when no app of that vendor remains; otherwise handle it under step 5.
-- `~/.Trash` contents.
 
 Before deleting any app's leftovers, prove the app is uninstalled. Search by name and by bundle ID in every install location: `ls /Applications /Applications/Utilities ~/Applications /System/Applications /System/Applications/Utilities | grep -i <name>`, `mdfind "kMDItemCFBundleIdentifier == '<bundle-id>'"`, `command -v <tool>` and `brew list | grep -i <name>` for command-line tools, and `pgrep -il <name>`. Never treat `com.apple.*` folders, `MobileSync` (iPhone backups), `AddressBook`, `CallHistoryDB` or `Knowledge` as leftovers. If you cannot tie a folder to an uninstalled app with certainty, handle it under step 5 (ask first) instead of deleting it.
 
@@ -52,6 +51,8 @@ Before deleting any app's leftovers, prove the app is uninstalled. Search by nam
 ## 5. Ask before personal files
 
 Downloads, Desktop, Documents, Pictures, Movies, project folders, documents of any kind: show a table (item, size, note) and ask which to delete. Delete only what the user names. Suggest candidates with a reason, such as an editor file (`.psd`) whose app is uninstalled while a PDF copy exists, or installers (`.dmg`, `.pkg`, `.zip`) already installed.
+
+Trash: show the size of `~/.Trash` and its largest items, and empty it only when the user says so. Items there can still be restored.
 
 Duplicates: compare with `md5 -q`; only byte-identical files are duplicates. Files with similar names but different hashes are versions or other people's documents: list them with size, page count (`mdls -raw -name kMDItemNumberOfPages`) and date, and let the user choose. Never pick for them.
 
