@@ -57,10 +57,12 @@ Duplicates: compare with `md5 -q`; only byte-identical files are duplicates. Fil
 
 ## 6. Files in /Applications or /Library (need sudo)
 
+First list the exact paths with `ls -d` and show them to the user. Write every path in full and in quotes. Never use a wildcard after an app or vendor name: `Microsoft*` also removes Word and Excel. Never leave a placeholder empty: `/Applications/*` removes every app.
+
 Claude cannot type the password. Give the user one command in a `text` block and tell them to run it in the macOS Terminal app, not in the chat box (`!` commands there may not accept a password):
 
 ```text
-sudo rm -rf /Applications/<App>* /Applications/Utilities/<App>* /Library/LaunchAgents/com.<vendor>.* /Library/LaunchDaemons/com.<vendor>.*
+sudo rm -rf "/Applications/<Exact App Name>.app" "/Library/LaunchAgents/<exact-label>.plist" "/Library/LaunchDaemons/<exact-label>.plist"
 ```
 
 If it prints `Operation not permitted`: System Settings > Privacy & Security > App Management > enable Terminal, quit Terminal with Cmd+Q, reopen, run again. Warn first, in full sentences, that the app stops working and must be reinstalled to use again. Then re-check with `ls` and `pgrep`.
