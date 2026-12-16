@@ -2,15 +2,25 @@
 
 [![Release](https://img.shields.io/github/v/release/kele-dev/Disk-CleanUp)](https://github.com/kele-dev/Disk-CleanUp/releases/latest) [![License](https://img.shields.io/github/license/kele-dev/Disk-CleanUp)](LICENSE)
 
-A Claude Code skill (`mac-cleanup`) that frees disk space on a Mac safely.
+An agent skill (`mac-cleanup`) that frees disk space on a Mac safely. It works in Claude Code, Codex, Antigravity, OpenCode and omp.
 
 ## Install
+
+Clone the repository into the skills folder of your agent, then start a new session.
+
+| Agent | Skills folder |
+|---|---|
+| Claude Code | `~/.claude/skills/mac-cleanup` |
+| Codex | `~/.agents/skills/mac-cleanup` |
+| OpenCode | `~/.agents/skills/mac-cleanup` or `~/.config/opencode/skills/mac-cleanup` |
+| Antigravity | `~/.gemini/config/skills/mac-cleanup` |
+| omp and other agents that load `SKILL.md` folders | that agent's skills folder |
+
+Example for Claude Code:
 
 ```bash
 git clone https://github.com/kele-dev/Disk-CleanUp.git ~/.claude/skills/mac-cleanup
 ```
-
-Then start a new Claude Code session.
 
 ## Usage
 
@@ -59,7 +69,7 @@ The skill cannot type your password, so it gives you a `sudo rm -rf` command to 
 ## Requirements
 
 - macOS
-- Claude Code
+- An agent that loads `SKILL.md` skills: Claude Code, Codex, Antigravity, OpenCode or omp
 
 ## License
 
