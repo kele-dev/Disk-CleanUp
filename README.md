@@ -1,6 +1,6 @@
 # Disk CleanUp
 
-[![Release](https://img.shields.io/github/v/release/kele-dev/Disk-CleanUp)](https://github.com/kele-dev/Disk-CleanUp/releases/latest)
+[![Release](https://img.shields.io/github/v/release/kele-dev/Disk-CleanUp)](https://github.com/kele-dev/Disk-CleanUp/releases/latest) [![License](https://img.shields.io/github/license/kele-dev/Disk-CleanUp)](LICENSE)
 
 A Claude Code skill (`mac-cleanup`) that frees disk space on a Mac safely.
 
