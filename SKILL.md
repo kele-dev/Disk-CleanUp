@@ -34,8 +34,8 @@ Large `du` runs can take minutes: give them a long timeout (for example `timeout
 These regenerate or belong to apps that are gone. Delete them, then list each with its size in the report:
 
 - `~/Library/Application Support/Google/GoogleUpdater/crx_cache` (installer cache).
-- `~/Library/Caches/*` of apps, and `~/Library/Logs/*`.
-- Package manager caches: `~/.npm/_cacache`, `~/.cache`, `~/Library/Caches/Homebrew` (or `brew cleanup`), `~/.gradle/caches`.
+- `~/Library/Caches/<app>` of apps that are not running (check with `pgrep -il <name>`; otherwise ask the user to quit the app first), and `~/Library/Logs/*`. Skip `com.apple.*`, `CloudKit` and `com.apple.bird` (iCloud Drive): macOS and iCloud use them.
+- Package manager caches: `~/.npm/_cacache`, subfolders of `~/.cache` whose tool is not running, `~/Library/Caches/Homebrew` (or `brew cleanup`), `~/.gradle/caches`. Model and data stores under `~/.cache` (such as `huggingface` and `lm-studio`) hold large user downloads: handle them under step 5.
 - Xcode: `~/Library/Developer/Xcode/DerivedData`, `~/Library/Developer/CoreSimulator/Caches`.
 - Leftovers of an app that is confirmed uninstalled (see the check below): its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Preferences/<bundle-id>.plist`. Use exact folder names only. A group container shared by a vendor's apps (such as Adobe or Microsoft `UBF8T346G9.Office`) is a leftover only when no app of that vendor remains; otherwise handle it under step 5.
 

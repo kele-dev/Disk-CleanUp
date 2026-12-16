@@ -43,7 +43,7 @@ Type `/mac-cleanup`, or ask in plain words, for example:
 
 ## Deleted without asking
 
-- Installer caches and app caches under `~/Library/Caches`, plus `~/Library/Logs`
+- Installer caches and caches of apps that are not running under `~/Library/Caches` (system and iCloud caches are skipped), plus `~/Library/Logs`
 - Package manager caches (npm, Homebrew, Gradle, `~/.cache`)
 - Xcode DerivedData and CoreSimulator caches
 - Leftovers of apps confirmed uninstalled (checked in every install location and by bundle ID)
@@ -60,6 +60,7 @@ Type `/mac-cleanup`, or ask in plain words, for example:
 - Downloads, Desktop, Documents, Pictures, Movies, and project folders
 - Duplicates, confirmed by identical `md5` hashes only
 - Emptying `~/.Trash`
+- Model downloads under `~/.cache` (such as Hugging Face and LM Studio)
 - Any personal document you have not named
 
 ## Files that need sudo
