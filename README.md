@@ -36,7 +36,7 @@ Type `/mac-cleanup`, or ask in plain words, for example:
 - Installer caches and app caches under `~/Library/Caches`, plus `~/Library/Logs`
 - Package manager caches (npm, Homebrew, Gradle, `~/.cache`)
 - Xcode DerivedData and CoreSimulator caches
-- Leftovers of apps no longer in `/Applications`
+- Leftovers of apps confirmed uninstalled (checked in every install location and by bundle ID)
 - Contents of `~/.Trash`
 
 ## Never deleted

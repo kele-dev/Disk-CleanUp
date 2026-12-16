@@ -37,10 +37,10 @@ These regenerate or belong to apps that are gone. Delete them, then list each wi
 - `~/Library/Caches/*` of apps, and `~/Library/Logs/*`.
 - Package manager caches: `~/.npm/_cacache`, `~/.cache`, `~/Library/Caches/Homebrew` (or `brew cleanup`), `~/.gradle/caches`.
 - Xcode: `~/Library/Developer/Xcode/DerivedData`, `~/Library/Developer/CoreSimulator/Caches`.
-- Leftovers of an app that is no longer in `/Applications`: its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers` (for example `*.com.adobe.*`), `~/Library/Preferences/<bundle-id>.plist`.
+- Leftovers of an app that is confirmed uninstalled (see the check below): its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Preferences/<bundle-id>.plist`. Use exact folder names only. A group container shared by a vendor's apps (such as Adobe or Microsoft `UBF8T346G9.Office`) is a leftover only when no app of that vendor remains; otherwise handle it under step 5.
 - `~/.Trash` contents.
 
-Verify the app is really uninstalled (`ls /Applications | grep -i <name>`, `pgrep -il <name>`) before deleting its leftovers.
+Before deleting any app's leftovers, prove the app is uninstalled. Search by name and by bundle ID in every install location: `ls /Applications /Applications/Utilities ~/Applications /System/Applications /System/Applications/Utilities | grep -i <name>`, `mdfind "kMDItemCFBundleIdentifier == '<bundle-id>'"`, `command -v <tool>` and `brew list | grep -i <name>` for command-line tools, and `pgrep -il <name>`. Never treat `com.apple.*` folders, `MobileSync` (iPhone backups), `AddressBook`, `CallHistoryDB` or `Knowledge` as leftovers. If you cannot tie a folder to an uninstalled app with certainty, handle it under step 5 (ask first) instead of deleting it.
 
 ## 4. Never delete
 
