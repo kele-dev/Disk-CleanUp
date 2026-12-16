@@ -1,0 +1,60 @@
+# Disk CleanUp
+
+A Claude Code skill (`mac-cleanup`) that frees disk space on a Mac safely.
+
+## Install
+
+```bash
+git clone https://github.com/kele-dev/Disk-CleanUp.git ~/.claude/skills/mac-cleanup
+```
+
+Then start a new Claude Code session.
+
+## Usage
+
+Type `/mac-cleanup`, or ask in plain words, for example:
+
+- `bersihkan storage`
+- `penyimpanan penuh`
+- `kosongkan disk`
+- `free up space`
+
+## What it does
+
+1. **Baseline**: records free space with `df` and `diskutil`, so before and after use the same unit.
+2. **Measure**: finds where the space goes, largest first, drilling down one level at a time.
+3. **Delete safe items**: removes caches, logs, and leftovers of apps that are no longer installed.
+4. **Never delete**: skips macOS-managed folders, browser profile data, Claude's own files, and anything under `/System`.
+5. **Ask before personal files**: shows personal files in a table and deletes only what you name.
+6. **Files that need sudo**: gives you one command to run yourself in Terminal for protected files in `/Applications` or `/Library`.
+7. **Report**: shows free space before and after, what was deleted with sizes, and what large items were kept and why.
+
+## Deleted without asking
+
+- Installer caches and app caches under `~/Library/Caches`, plus `~/Library/Logs`
+- Package manager caches (npm, Homebrew, Gradle, `~/.cache`)
+- Xcode DerivedData and CoreSimulator caches
+- Leftovers of apps no longer in `/Applications`
+- Contents of `~/.Trash`
+
+## Never deleted
+
+- `/private/var/vm` (swap) and `/private/var/folders` (macOS temp)
+- Browser profile data (cleaned in the browser instead)
+- `~/Library/Application Support/Claude` and `~/.claude/plugins/marketplaces`
+- Anything under `/System`
+
+## Asks first
+
+- Downloads, Desktop, Documents, Pictures, Movies, and project folders
+- Duplicates, confirmed by identical `md5` hashes only
+- Any personal document you have not named
+
+## Files that need sudo
+
+The skill cannot type your password, so it gives you a `sudo rm -rf` command to run in the macOS Terminal app, not in the chat box. If you see `Operation not permitted`, enable Terminal under System Settings > Privacy & Security > App Management, quit and reopen Terminal, then run the command again. The app will stop working and must be reinstalled to use again.
+
+## Requirements
+
+- macOS
+- Claude Code
