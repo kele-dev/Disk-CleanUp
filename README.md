@@ -58,3 +58,7 @@ The skill cannot type your password, so it gives you a `sudo rm -rf` command to 
 
 - macOS
 - Claude Code
+
+## License
+
+MIT. See [LICENSE](LICENSE).
