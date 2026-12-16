@@ -12,9 +12,12 @@ Reply in the user's language (usually Indonesian). Work read-only until step 3.
 ```bash
 df -h / | tail -1
 diskutil info / | grep -E "Container (Total|Free)"
+tmutil listlocalsnapshots /
 ```
 
 Record both numbers. `df` reports GiB; Finder and `diskutil` report decimal GB (30 GiB ≈ 32 GB). Always compare the same unit before and after, and say which one you are quoting.
+
+Local Time Machine snapshots keep deleted data until macOS purges it, so free space can lag behind deletions. If snapshots exist, tell the user that macOS frees them when space is needed. Ask before `tmutil deletelocalsnapshots <date>`; if it needs `sudo`, give it to the user as in step 6.
 
 ## 2. Measure
 
@@ -27,40 +30,46 @@ du -sh ~/Downloads/* 2>/dev/null | sort -rh | head -10
 ls /Applications /Applications/Utilities /Library/LaunchAgents /Library/LaunchDaemons | grep -i <vendor>
 ```
 
-Use `timeout: 300000` on large `du` runs.
+Large `du` runs can take minutes: give them a long timeout (for example `timeout: 300000` in Claude Code).
 
 ## 3. Delete safe items without asking
 
 These regenerate or belong to apps that are gone. Delete them, then list each with its size in the report:
 
 - `~/Library/Application Support/Google/GoogleUpdater/crx_cache` (installer cache).
-- `~/Library/Caches/*` of apps, and `~/Library/Logs/*`.
-- Package manager caches: `~/.npm/_cacache`, `~/.cache`, `~/Library/Caches/Homebrew` (or `brew cleanup`), `~/.gradle/caches`.
+- `~/Library/Caches/<app>` of apps that are not running (check with `pgrep -il <name>`; otherwise ask the user to quit the app first), and `~/Library/Logs/*`. Skip `com.apple.*`, `CloudKit` and `com.apple.bird` (iCloud Drive): macOS and iCloud use them.
+- Package manager caches: `~/.npm/_cacache`, subfolders of `~/.cache` whose tool is not running, `~/Library/Caches/Homebrew` (or `brew cleanup`), `~/.gradle/caches`. Model and data stores under `~/.cache` (such as `huggingface` and `lm-studio`) hold large user downloads: handle them under step 5.
 - Xcode: `~/Library/Developer/Xcode/DerivedData`, `~/Library/Developer/CoreSimulator/Caches`.
-- Leftovers of an app that is no longer in `/Applications`: its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers` (for example `*.com.adobe.*`), `~/Library/Preferences/<bundle-id>.plist`.
-- `~/.Trash` contents.
+- Xcode device support: `~/Library/Developer/Xcode/iOS DeviceSupport` (re-created when a device connects), and unavailable simulators with `xcrun simctl delete unavailable`.
+- Leftovers of an app that is confirmed uninstalled (see the check below): its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Preferences/<bundle-id>.plist`. Use exact folder names only. A group container shared by a vendor's apps (such as Adobe or Microsoft `UBF8T346G9.Office`) is a leftover only when no app of that vendor remains; otherwise handle it under step 5.
 
-Verify the app is really uninstalled (`ls /Applications | grep -i <name>`, `pgrep -il <name>`) before deleting its leftovers.
+Before deleting any app's leftovers, prove the app is uninstalled. Search by name and by bundle ID in every install location: `ls /Applications /Applications/Utilities ~/Applications /System/Applications /System/Applications/Utilities | grep -i <name>`, `mdfind "kMDItemCFBundleIdentifier == '<bundle-id>'"`, `command -v <tool>` and `brew list | grep -i <name>` for command-line tools, and `pgrep -il <name>`. Never treat `com.apple.*` folders, `MobileSync` (iPhone backups), `AddressBook`, `CallHistoryDB` or `Knowledge` as leftovers. If you cannot tie a folder to an uninstalled app with certainty, handle it under step 5 (ask first) instead of deleting it.
 
 ## 4. Never delete
 
 - `/private/var/vm` (swap) and `/private/var/folders` (macOS temp): macOS manages them; a restart clears them.
 - Browser profile data (Chrome `Extensions`, `File System`, `IndexedDB`): tell the user to clean it in the browser (`chrome://extensions`, Settings > Privacy > Delete browsing data) and warn that site logins are lost.
-- `~/Library/Application Support/Claude` and `~/.claude/plugins/marketplaces`: in use by Claude.
+- Files of AI coding agents: `~/Library/Application Support/Claude`, `~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.config/opencode`, `~/.local/share/opencode`, `~/Library/Application Support/Antigravity`, and the folders of whichever agent runs this skill (such as omp). They are in use.
 - Anything under `/System`.
 
 ## 5. Ask before personal files
 
 Downloads, Desktop, Documents, Pictures, Movies, project folders, documents of any kind: show a table (item, size, note) and ask which to delete. Delete only what the user names. Suggest candidates with a reason, such as an editor file (`.psd`) whose app is uninstalled while a PDF copy exists, or installers (`.dmg`, `.pkg`, `.zip`) already installed.
 
+Trash: show the size of `~/.Trash` and its largest items, and empty it only when the user says so. Items there can still be restored.
+
+Docker: show `docker system df` and ask before `docker system prune`; it removes stopped containers, dangling images and build cache. Never delete `Docker.raw` directly.
+
 Duplicates: compare with `md5 -q`; only byte-identical files are duplicates. Files with similar names but different hashes are versions or other people's documents: list them with size, page count (`mdls -raw -name kMDItemNumberOfPages`) and date, and let the user choose. Never pick for them.
 
 ## 6. Files in /Applications or /Library (need sudo)
 
-Claude cannot type the password. Give the user one command in a `text` block and tell them to run it in the macOS Terminal app, not in the chat box (`!` commands there may not accept a password):
+First list the exact paths with `ls -d` and show them to the user. Write every path in full and in quotes. Never use a wildcard after an app or vendor name: `Microsoft*` also removes Word and Excel. Never leave a placeholder empty: `/Applications/*` removes every app.
+
+The agent cannot type the password. Give the user one command in a `text` block and tell them to run it in the macOS Terminal app, not in the agent's chat box (shell escapes there, such as `!` in Claude Code, may not accept a password):
 
 ```text
-sudo rm -rf /Applications/<App>* /Applications/Utilities/<App>* /Library/LaunchAgents/com.<vendor>.* /Library/LaunchDaemons/com.<vendor>.*
+sudo rm -rf "/Applications/<Exact App Name>.app" "/Library/LaunchAgents/<exact-label>.plist" "/Library/LaunchDaemons/<exact-label>.plist"
 ```
 
 If it prints `Operation not permitted`: System Settings > Privacy & Security > App Management > enable Terminal, quit Terminal with Cmd+Q, reopen, run again. Warn first, in full sentences, that the app stops working and must be reinstalled to use again. Then re-check with `ls` and `pgrep`.
