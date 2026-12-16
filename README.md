@@ -33,7 +33,7 @@ Type `/mac-cleanup`, or ask in plain words, for example:
 
 ## What it does
 
-1. **Baseline**: records free space with `df` and `diskutil`, so before and after use the same unit.
+1. **Baseline**: records free space with `df` and `diskutil`, so before and after use the same unit, and lists local Time Machine snapshots that can hold freed space.
 2. **Measure**: finds where the space goes, largest first, drilling down one level at a time.
 3. **Delete safe items**: removes caches, logs, and leftovers of apps that are no longer installed.
 4. **Never delete**: skips macOS-managed folders, browser profile data, the files of AI coding agents, and anything under `/System`.

@@ -12,9 +12,12 @@ Reply in the user's language (usually Indonesian). Work read-only until step 3.
 ```bash
 df -h / | tail -1
 diskutil info / | grep -E "Container (Total|Free)"
+tmutil listlocalsnapshots /
 ```
 
 Record both numbers. `df` reports GiB; Finder and `diskutil` report decimal GB (30 GiB ≈ 32 GB). Always compare the same unit before and after, and say which one you are quoting.
+
+Local Time Machine snapshots keep deleted data until macOS purges it, so free space can lag behind deletions. If snapshots exist, tell the user that macOS frees them when space is needed. Ask before `tmutil deletelocalsnapshots <date>`; if it needs `sudo`, give it to the user as in step 6.
 
 ## 2. Measure
 
