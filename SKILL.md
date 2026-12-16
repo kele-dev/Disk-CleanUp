@@ -27,7 +27,7 @@ du -sh ~/Downloads/* 2>/dev/null | sort -rh | head -10
 ls /Applications /Applications/Utilities /Library/LaunchAgents /Library/LaunchDaemons | grep -i <vendor>
 ```
 
-Use `timeout: 300000` on large `du` runs.
+Large `du` runs can take minutes: give them a long timeout (for example `timeout: 300000` in Claude Code).
 
 ## 3. Delete safe items without asking
 
@@ -45,7 +45,7 @@ Before deleting any app's leftovers, prove the app is uninstalled. Search by nam
 
 - `/private/var/vm` (swap) and `/private/var/folders` (macOS temp): macOS manages them; a restart clears them.
 - Browser profile data (Chrome `Extensions`, `File System`, `IndexedDB`): tell the user to clean it in the browser (`chrome://extensions`, Settings > Privacy > Delete browsing data) and warn that site logins are lost.
-- `~/Library/Application Support/Claude` and `~/.claude/plugins/marketplaces`: in use by Claude.
+- Files of AI coding agents: `~/Library/Application Support/Claude`, `~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.config/opencode`, `~/.local/share/opencode`, `~/Library/Application Support/Antigravity`, and the folders of whichever agent runs this skill (such as omp). They are in use.
 - Anything under `/System`.
 
 ## 5. Ask before personal files
@@ -60,7 +60,7 @@ Duplicates: compare with `md5 -q`; only byte-identical files are duplicates. Fil
 
 First list the exact paths with `ls -d` and show them to the user. Write every path in full and in quotes. Never use a wildcard after an app or vendor name: `Microsoft*` also removes Word and Excel. Never leave a placeholder empty: `/Applications/*` removes every app.
 
-Claude cannot type the password. Give the user one command in a `text` block and tell them to run it in the macOS Terminal app, not in the chat box (`!` commands there may not accept a password):
+The agent cannot type the password. Give the user one command in a `text` block and tell them to run it in the macOS Terminal app, not in the agent's chat box (shell escapes there, such as `!` in Claude Code, may not accept a password):
 
 ```text
 sudo rm -rf "/Applications/<Exact App Name>.app" "/Library/LaunchAgents/<exact-label>.plist" "/Library/LaunchDaemons/<exact-label>.plist"

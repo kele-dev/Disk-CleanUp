@@ -36,7 +36,7 @@ Type `/mac-cleanup`, or ask in plain words, for example:
 1. **Baseline**: records free space with `df` and `diskutil`, so before and after use the same unit.
 2. **Measure**: finds where the space goes, largest first, drilling down one level at a time.
 3. **Delete safe items**: removes caches, logs, and leftovers of apps that are no longer installed.
-4. **Never delete**: skips macOS-managed folders, browser profile data, Claude's own files, and anything under `/System`.
+4. **Never delete**: skips macOS-managed folders, browser profile data, the files of AI coding agents, and anything under `/System`.
 5. **Ask before personal files**: shows personal files in a table and deletes only what you name.
 6. **Files that need sudo**: gives you one command to run yourself in Terminal for protected files in `/Applications` or `/Library`.
 7. **Report**: shows free space before and after, what was deleted with sizes, and what large items were kept and why.
@@ -52,7 +52,7 @@ Type `/mac-cleanup`, or ask in plain words, for example:
 
 - `/private/var/vm` (swap) and `/private/var/folders` (macOS temp)
 - Browser profile data (cleaned in the browser instead)
-- `~/Library/Application Support/Claude` and `~/.claude/plugins/marketplaces`
+- Files of AI coding agents in use (Claude, Codex, Antigravity, OpenCode, omp)
 - Anything under `/System`
 
 ## Asks first
