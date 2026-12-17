@@ -99,43 +99,135 @@ function Find-BannedBashCommands {
         '\bchown\b',
         '\bmktemp\b'
     )
-    $hits = New-Object 'System.Collections.Generic.List[string]'
-    # Replace multi-line single-quoted strings with newline-preserving placeholders
-    $maskedText = [Regex]::Replace($CodeText, "(?s)'[^']*'", {
-        param($m)
-        $nlCount = ([Regex]::Matches($m.Value, "`n")).Count
-        return ("''" + ("`n" * $nlCount))
-    })
-    $lines = $maskedText -split "`r?`n"
-    $inHeredoc = $false
+
+    # State-machine tokenizer: strips comments, single/double-quoted strings, and quoted heredocs only
+    $sb = New-Object System.Text.StringBuilder
+    $state = 'normal' # normal, single, double, comment, qheredoc
     $heredocTag = ''
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        $line = $lines[$i]
-        if ($inHeredoc) {
-            if ($line.Trim() -eq $heredocTag) {
-                $inHeredoc = $false
+    $pendingHeredoc = $false
+    $len = $CodeText.Length
+    $i = 0
+
+    while ($i -lt $len) {
+        $ch = $CodeText[$i]
+        $next = if ($i + 1 -lt $len) { $CodeText[$i + 1] } else { [char]0 }
+
+        if ($state -eq 'qheredoc') {
+            # Read full line and compare trimmed text to heredocTag
+            $lineStart = $i
+            while ($i -lt $len -and $CodeText[$i] -ne "`n") { $i++ }
+            $lineStr = $CodeText.Substring($lineStart, $i - $lineStart).TrimEnd("`r")
+            if ($lineStr.Trim() -eq $heredocTag) {
+                $state = 'normal'
                 $heredocTag = ''
+            }
+            if ($i -lt $len -and $CodeText[$i] -eq "`n") {
+                [void]$sb.Append("`n")
+                $i++
             }
             continue
         }
-        if ($line -match '^\s*#') { continue }
-        if ($line -match "<<-?\s*'?([A-Za-z_][A-Za-z0-9_]*)'?") {
-            $inHeredoc = $true
-            $heredocTag = $Matches[1]
+
+        if ($state -eq 'comment') {
+            if ($ch -eq "`n") {
+                [void]$sb.Append("`n")
+                $state = if ($pendingHeredoc) { $pendingHeredoc = $false; 'qheredoc' } else { 'normal' }
+            }
+            $i++
+            continue
         }
-        $codePart = [Regex]::Replace($line, '\s+#.*$', '')
-        # Strip single- and double-quoted string literals before checking shell operators/commands
-        $unquoted = [Regex]::Replace($codePart, "'[^']*'", "''")
-        $unquoted = [Regex]::Replace($unquoted, '"(?:\\.|[^"\\])*"', '""')
+
+        if ($state -eq 'single') {
+            if ($ch -eq "'") {
+                [void]$sb.Append("'")
+                $state = 'normal'
+            } elseif ($ch -eq "`n") {
+                [void]$sb.Append("`n")
+            }
+            $i++
+            continue
+        }
+
+        if ($state -eq 'double') {
+            if ($ch -eq '\' -and $next -ne [char]0) {
+                $i += 2
+                continue
+            }
+            if ($ch -eq '"') {
+                [void]$sb.Append('"')
+                $state = 'normal'
+            } elseif ($ch -eq "`n") {
+                [void]$sb.Append("`n")
+            }
+            $i++
+            continue
+        }
+
+        # state -eq 'normal'
+        if ($ch -eq '\' -and $next -ne [char]0 -and $next -ne "`n") {
+            [void]$sb.Append(' ')
+            $i += 2
+            continue
+        }
+        if ($ch -eq "'") {
+            [void]$sb.Append("'")
+            $state = 'single'
+            $i++
+            continue
+        }
+        if ($ch -eq '"') {
+            [void]$sb.Append('"')
+            $state = 'double'
+            $i++
+            continue
+        }
+        if ($ch -eq '#') {
+            $prev = if ($i -gt 0) { $CodeText[$i - 1] } else { "`n" }
+            if ($prev -eq "`n" -or $prev -eq "`r" -or $prev -eq ' ' -or $prev -eq "`t" -or $prev -eq ';' -or $prev -eq '(') {
+                $state = 'comment'
+                $i++
+                continue
+            }
+        }
+        if ($ch -eq '<' -and $next -eq '<') {
+            # Only quoted heredocs (<<'TAG' or <<"TAG") disable shell command substitution
+            $rest = $CodeText.Substring($i, [Math]::Min(64, $len - $i))
+            if ($rest -match "^<<-?\s*(['""])([A-Za-z_][A-Za-z0-9_]*)\1") {
+                $pendingHeredoc = $true
+                $heredocTag = $Matches[2]
+                [void]$sb.Append('<<')
+                $i += $Matches[0].Length
+                continue
+            }
+        }
+        if ($ch -eq "`n") {
+            [void]$sb.Append("`n")
+            if ($pendingHeredoc) {
+                $pendingHeredoc = $false
+                $state = 'qheredoc'
+            }
+            $i++
+            continue
+        }
+
+        [void]$sb.Append($ch)
+        $i++
+    }
+
+    $hits = New-Object 'System.Collections.Generic.List[string]'
+    $lines = $sb.ToString() -split "`r?`n"
+    for ($ln = 0; $ln -lt $lines.Count; $ln++) {
+        $codeLine = $lines[$ln]
+        if ([string]::IsNullOrWhiteSpace($codeLine)) { continue }
         foreach ($pat in $bannedPatterns) {
-            if ($unquoted -match $pat) {
-                $hits.Add(("{0} (line {1})" -f $Matches[0], ($i + 1)))
+            if ($codeLine -match $pat) {
+                $hits.Add(("{0} (line {1})" -f $Matches[0], ($ln + 1)))
             }
         }
         # Detect file-writing redirections outside /dev/null and fd duplications (>&2, 2>&1)
-        $noNullRedir = $unquoted -replace '2?>/dev/null', '' -replace '\d*>&\d+', ''
-        if ($noNullRedir -match '(?:^|\s)>{1,2}\s*[^&=\s]') {
-            $hits.Add(("file-redirection (line {0})" -f ($i + 1)))
+        $noNullRedir = $codeLine -replace '\d*>{1,2}\s*/dev/null', '' -replace '\d*>&\d+', ''
+        if ($noNullRedir -match '(?:^|[^<])>{1,2}\s*[^&=\s]') {
+            $hits.Add(("file-redirection (line {0})" -f ($ln + 1)))
         }
     }
     return $hits.ToArray()
@@ -162,8 +254,8 @@ Run-Check 'Static PowerShell read-only checker ignores comments and catches exec
     Assert-True ($hitsBad.Count -ge 1) "Expected Remove-Item to be flagged, got 0 hits"
 }
 
-Run-Check 'Static Bash read-only checker ignores comments/strings and catches executable rm and file writes' {
-    $safeComment = "# Never run rm -rf or eval here`nprintf 'usage: <name> >= 1\n' 2>/dev/null`nawk '`n  if (NR > 1) print 1`n'"
+Run-Check 'Static Bash read-only checker ignores comments/strings and catches executable rm, file writes, and apostrophe tricks' {
+    $safeComment = "# Don't ever run rm -rf or eval here`nprintf 'usage: <name> >= 1\n' 2>/dev/null`nawk '`n  if (NR > 1) print 1`n'"
     $hitsSafe = @(Find-BannedBashCommands -CodeText $safeComment)
     Assert-True ($hitsSafe.Count -eq 0) "Expected 0 hits on safe bash snippet, got: $($hitsSafe -join ', ')"
 
@@ -171,9 +263,21 @@ Run-Check 'Static Bash read-only checker ignores comments/strings and catches ex
     $hitsBad = @(Find-BannedBashCommands -CodeText $badCode)
     Assert-True ($hitsBad.Count -ge 1) "Expected rm to be flagged, got 0 hits"
 
-    $badWrite = "echo hi > /tmp/out.txt"
+    $badApostrophe = "# Don't touch user files`nrm -rf /tmp/x # it's bad"
+    $hitsApos = @(Find-BannedBashCommands -CodeText $badApostrophe)
+    Assert-True ($hitsApos.Count -ge 1) "Expected rm between comment apostrophes to be flagged, got 0 hits"
+
+    $badWrite = "echo hi>/tmp/out.txt"
     $hitsWrite = @(Find-BannedBashCommands -CodeText $badWrite)
-    Assert-True ($hitsWrite.Count -ge 1) "Expected file redirection to be flagged, got 0 hits"
+    Assert-True ($hitsWrite.Count -ge 1) "Expected unspaced file redirection to be flagged, got 0 hits"
+
+    $badHashQuote = 'echo "item #1" > /tmp/pwn.txt'
+    $hitsHash = @(Find-BannedBashCommands -CodeText $badHashQuote)
+    Assert-True ($hitsHash.Count -ge 1) "Expected redirection after quoted # to be flagged, got 0 hits"
+
+    $badHeredoc = "cat <<EOF`n`$(rm -rf /tmp/x)`nEOF"
+    $hitsHeredoc = @(Find-BannedBashCommands -CodeText $badHeredoc)
+    Assert-True ($hitsHeredoc.Count -ge 1) "Expected command in unquoted heredoc to be flagged, got 0 hits"
 }
 
 # --- Windows cleanup skill checks ---
@@ -250,12 +354,18 @@ Run-Check 'skills/mac-cleanup/SKILL.md preserves all Cycle 001 safety guards and
     )
 }
 
-Run-Check 'skills/mac-cleanup/scripts/audit.sh is strictly read-only and uses LF line endings' {
+Run-Check 'skills/mac-cleanup/scripts/audit.sh is strictly read-only, LF, and Bash 3.2 / safety hardened' {
     Assert-True (Test-Path -LiteralPath $MacAudit) "Missing $MacAudit"
     $raw = [IO.File]::ReadAllText($MacAudit)
     Assert-True (-not $raw.Contains("`r`n")) "audit.sh must use LF line endings, not CRLF"
     $hits = @(Find-BannedBashCommands -CodeText $raw)
     Assert-True ($hits.Count -eq 0) "Banned destructive/write commands found in audit.sh: $($hits -join ', ')"
+    Assert-True ($raw -notmatch 'for\s+\w+\s+in\s+"\$@"') "audit.sh must not use 'for arg in \"`$@\"' (crashes macOS Bash 3.2 under set -u)"
+    Assert-True ($raw -match 'find -H "\$target"') "audit.sh must use 'find -H' so symlink roots like /tmp work on macOS"
+    Assert-True ($raw -notmatch 'gsub\(/\\\\/, "\\\\\\\\"\)') "audit.sh must not use broken BWK awk gsub backslash escape"
+    Assert-True ($raw -match 'Could not read') "audit.sh check-app must warn and fail closed (AMBIGUOUS) on unreadable install directories"
+    Assert-True ($raw -match 'similarNamePairs|Similar-name') "audit.sh duplicates must detect similar-name non-identical files"
+    Assert-True ($raw -match '\^\[0-9\]\+\(\\\.\[0-9\]\+\)\?\$') "audit.sh duplicates must validate min_mb numerically"
 }
 
 Run-Check 'skills/mac-cleanup/scripts/audit.sh passes bash -n syntax check (when runnable bash is available)' {

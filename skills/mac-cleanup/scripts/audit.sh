@@ -16,22 +16,32 @@ EOF
   exit 1
 }
 
+# Portable character-by-character JSON string escaper (safe on macOS BWK awk and GNU awk)
 json_escape() {
   printf '%s' "$1" | awk '
-    BEGIN { ORS="" }
+    BEGIN { ORS = "" }
     {
-      gsub(/\\/, "\\\\")
-      gsub(/"/, "\\\"")
-      gsub(/\t/, "\\t")
       if (NR > 1) printf "\\n"
-      printf "%s", $0
+      n = length($0)
+      for (i = 1; i <= n; i++) {
+        c = substr($0, i, 1)
+        if (c == "\\") printf "\\\\"
+        else if (c == "\"") printf "\\\""
+        else if (c == "\t") printf "\\t"
+        else if (c == "\r") printf "\\r"
+        else printf "%s", c
+      }
     }
   '
 }
 
+trim_whitespace() {
+  printf '%s' "$1" | awk '{ gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, ""); printf "%s", $0 }'
+}
+
 JSON_MODE=0
 ARGS=()
-for arg in "$@"; do
+for arg; do
   if [ "$arg" = "--json" ]; then
     JSON_MODE=1
   else
@@ -89,6 +99,10 @@ do_measure() {
       exit 1
       ;;
   esac
+  if [ "$top" -lt 1 ]; then
+    printf 'ERROR: top must be at least 1\n' >&2
+    exit 1
+  fi
 
   local output=""
   local mode="priority"
@@ -124,7 +138,7 @@ do_measure() {
     fi
     if [ -d "$target" ]; then
       output="$(
-        find "$target" -mindepth 1 -maxdepth 1 -print0 2>/dev/null \
+        find -H "$target" -mindepth 1 -maxdepth 1 -print0 2>/dev/null \
           | xargs -0 du -sh 2>/dev/null \
           | sort -rh \
           | head -n "$top"
@@ -163,22 +177,24 @@ do_check_app() {
     exit 1
   fi
 
-  local name="${ARGS[1]}"
+  local raw_name="${ARGS[1]}"
+  local name
+  name="$(trim_whitespace "$raw_name")"
   local bundle_id=""
   if [ "${#ARGS[@]}" -ge 3 ]; then
-    bundle_id="${ARGS[2]}"
+    bundle_id="$(trim_whitespace "${ARGS[2]}")"
   fi
 
-  # Short or wildcard names cannot safely prove an app is uninstalled
+  # Short, whitespace-only, or wildcard names cannot safely prove an app is uninstalled
   case "$name" in
-    ''|?|??|*'*'*|*'?'*)
+    ''|?|??|*'*'*|*'?'*|*'['*|*']'*)
       if [ "$JSON_MODE" -eq 1 ]; then
-        printf '{"name":"%s","bundleId":"%s","verdict":"AMBIGUOUS","matches":[],"warnings":["Name too short (< 3 chars) or contains wildcards"]}\n' \
+        printf '{"name":"%s","bundleId":"%s","verdict":"AMBIGUOUS","matches":[],"warnings":["Name is empty, too short (< 3 chars), or contains wildcards"]}\n' \
           "$(json_escape "$name")" "$(json_escape "$bundle_id")"
       else
         printf '=== CheckApp: %s ===\n' "$name"
         printf 'Verdict : AMBIGUOUS\n'
-        printf 'Warning : Name is too short (< 3 chars) or contains wildcards; ask user before deleting leftovers.\n'
+        printf 'Warning : Name is empty, too short (< 3 chars), or contains wildcards; ask user before deleting leftovers.\n'
       fi
       return 0
       ;;
@@ -188,18 +204,26 @@ do_check_app() {
   local warnings=""
   local found=0
 
-  local dir entry
+  if [ ! -d "/Applications" ] || [ ! -r "/Applications" ]; then
+    warnings="${warnings}Could not read /Applications"$'\n'
+  fi
+
+  local dir ls_out entry
   for dir in "/Applications" "/Applications/Utilities" "$HOME/Applications" "/System/Applications" "/System/Applications/Utilities"; do
     if [ -d "$dir" ]; then
-      entry="$(ls "$dir" 2>/dev/null | grep -iF -- "$name" || true)"
-      if [ -n "$entry" ]; then
-        found=1
-        while IFS= read -r line; do
-          [ -z "$line" ] && continue
-          matches="${matches}[AppDir] ${dir}/${line}"$'\n'
-        done <<EOF
+      if ls_out="$(ls "$dir" 2>/dev/null)"; then
+        entry="$(printf '%s\n' "$ls_out" | grep -iF -- "$name" || true)"
+        if [ -n "$entry" ]; then
+          found=1
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            matches="${matches}[AppDir] ${dir}/${line}"$'\n'
+          done <<EOF
 $entry
 EOF
+        fi
+      else
+        warnings="${warnings}Could not read ${dir}"$'\n'
       fi
     fi
   done
@@ -207,15 +231,18 @@ EOF
   if [ -n "$bundle_id" ]; then
     if command -v mdfind >/dev/null 2>&1; then
       local md_out
-      md_out="$(mdfind "kMDItemCFBundleIdentifier == '${bundle_id}'" 2>/dev/null || true)"
-      if [ -n "$md_out" ]; then
-        found=1
-        while IFS= read -r line; do
-          [ -z "$line" ] && continue
-          matches="${matches}[mdfind] ${line}"$'\n'
-        done <<EOF
+      if md_out="$(mdfind "kMDItemCFBundleIdentifier == '${bundle_id}'" 2>/dev/null)"; then
+        if [ -n "$md_out" ]; then
+          found=1
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            matches="${matches}[mdfind] ${line}"$'\n'
+          done <<EOF
 $md_out
 EOF
+        fi
+      else
+        warnings="${warnings}mdfind query failed for ${bundle_id}"$'\n'
       fi
     else
       warnings="${warnings}mdfind unavailable"$'\n'
@@ -230,22 +257,25 @@ EOF
   fi
 
   if command -v brew >/dev/null 2>&1; then
-    local brew_hits
-    brew_hits="$(brew list 2>/dev/null | grep -iF -- "$name" || true)"
-    if [ -n "$brew_hits" ]; then
-      found=1
-      while IFS= read -r line; do
-        [ -z "$line" ] && continue
-        matches="${matches}[Homebrew] ${line}"$'\n'
-      done <<EOF
+    local brew_list brew_hits
+    if brew_list="$(brew list 2>/dev/null)"; then
+      brew_hits="$(printf '%s\n' "$brew_list" | grep -iF -- "$name" || true)"
+      if [ -n "$brew_hits" ]; then
+        found=1
+        while IFS= read -r line; do
+          [ -z "$line" ] && continue
+          matches="${matches}[Homebrew] ${line}"$'\n'
+        done <<EOF
 $brew_hits
 EOF
+      fi
     fi
   fi
 
-  local proc_hits
-  proc_hits="$(pgrep -il -- "$name" 2>/dev/null || true)"
-  if [ -n "$proc_hits" ]; then
+  local proc_hits proc_rc
+  proc_hits="$(pgrep -il -- "$name" 2>/dev/null)"
+  proc_rc=$?
+  if [ "$proc_rc" -eq 0 ] && [ -n "$proc_hits" ]; then
     found=1
     while IFS= read -r line; do
       [ -z "$line" ] && continue
@@ -253,6 +283,8 @@ EOF
     done <<EOF
 $proc_hits
 EOF
+  elif [ "$proc_rc" -gt 1 ]; then
+    warnings="${warnings}Could not inspect running processes via pgrep"$'\n'
   fi
 
   local verdict="NOT_FOUND"
@@ -324,6 +356,11 @@ do_duplicates() {
     min_mb="${ARGS[2]}"
   fi
 
+  if ! printf '%s' "$min_mb" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
+    printf 'ERROR: min_mb must be a non-negative number: %s\n' "$min_mb" >&2
+    exit 1
+  fi
+
   if [ ! -d "$target" ]; then
     printf 'ERROR: Directory not found: %s\n' "$target" >&2
     exit 1
@@ -332,23 +369,28 @@ do_duplicates() {
   local min_bytes
   min_bytes="$(awk -v m="$min_mb" 'BEGIN { printf "%.0f", m * 1048576 }')"
 
-  # Collect size-collision candidates via pipeline (no temp files)
+  # Collect all eligible files (size, modified date, path) via pipeline (no temp files)
+  local all_files
+  all_files="$(
+    find -H "$target" -type f -print0 2>/dev/null \
+      | xargs -0 stat -f '%z	%Sm	%N' -t '%Y-%m-%d %H:%M' 2>/dev/null \
+      | awk -F '\t' -v minb="$min_bytes" '$1 + 0 >= minb + 0 { print }'
+  )"
+
   local candidates
   candidates="$(
-    find "$target" -type f -print0 2>/dev/null \
-      | xargs -0 stat -f '%z	%Sm	%N' -t '%Y-%m-%d %H:%M' 2>/dev/null \
-      | awk -F '\t' -v minb="$min_bytes" '
-          $1 + 0 >= minb + 0 {
-            cnt[$1]++
-            lines[NR] = $0
-            sz[NR] = $1
-          }
-          END {
-            for (i = 1; i <= NR; i++) {
-              if (i in lines && cnt[sz[i]] >= 2) print lines[i]
-            }
-          }
-        '
+    printf '%s\n' "$all_files" | awk -F '\t' '
+      NF >= 3 {
+        cnt[$1]++
+        lines[NR] = $0
+        sz[NR] = $1
+      }
+      END {
+        for (i = 1; i <= NR; i++) {
+          if (i in lines && cnt[sz[i]] >= 2) print lines[i]
+        }
+      }
+    '
   )"
 
   local hashed=""
@@ -378,6 +420,55 @@ EOF
     ' | sort
   )"
 
+  # Detect similar-name non-identical pairs (normalized stem + extension, excluding same-hash pairs, capped at 200)
+  local similar_out
+  similar_out="$(
+    printf '%s\n__EXACT_SEP__\n%s\n' "$exact_out" "$all_files" | awk -F '\t' '
+      BEGIN { in_files = 0; pair_count = 0; max_pairs = 200; max_group = 25 }
+      $0 == "__EXACT_SEP__" { in_files = 1; next }
+      !in_files && NF >= 4 { exact_hash[$4] = $1; next }
+      in_files && NF >= 3 {
+        fpath = $3
+        n = split(fpath, parts, "/")
+        fname = parts[n]
+        ext = ""
+        stem = fname
+        if (match(fname, /\.[^.]+$/)) {
+          ext = tolower(substr(fname, RSTART))
+          stem = substr(fname, 1, RSTART - 1)
+        }
+        norm = tolower(stem)
+        gsub(/([ \t]*\([0-9]+\)|[-_ ](copy|final|rev[0-9]*|v[0-9]+|backup|old|new|draft|edited|[0-9]{4}[-_]?[0-9]{2}[-_]?[0-9]{2}))+$/, "", norm)
+        gsub(/^[ \t]+|[ \t]+$/, "", norm)
+        if (length(norm) < 2) next
+        gk = norm "|" ext
+        gcnt[gk]++
+        if (gcnt[gk] <= max_group) {
+          gpath[gk, gcnt[gk]] = fpath
+          gsize[gk, gcnt[gk]] = $1
+          gdate[gk, gcnt[gk]] = $2
+        }
+      }
+      END {
+        for (gk in gcnt) {
+          c = gcnt[gk]
+          if (c < 2) continue
+          if (c > max_group) c = max_group
+          for (i = 1; i <= c; i++) {
+            for (j = i + 1; j <= c; j++) {
+              if (pair_count >= max_pairs) exit 0
+              pa = gpath[gk, i]
+              pb = gpath[gk, j]
+              if ((pa in exact_hash) && (pb in exact_hash) && exact_hash[pa] == exact_hash[pb]) continue
+              printf "%s\t%s\t%s\t%s\t%s\t%s\n", pa, gsize[gk, i], gdate[gk, i], pb, gsize[gk, j], gdate[gk, j]
+              pair_count++
+            }
+          }
+        }
+      }
+    '
+  )"
+
   if [ "$JSON_MODE" -eq 1 ]; then
     printf '{"rootPath":"%s","minSizeMB":%s,"exactDuplicateFiles":[' \
       "$(json_escape "$target")" "$min_mb"
@@ -390,6 +481,18 @@ EOF
         "$(json_escape "$h")" "$fsize" "$(json_escape "$fdate")" "$(json_escape "$fpath")"
     done <<EOF
 $exact_out
+EOF
+    printf '],"similarNamePairs":['
+    first=1
+    while IFS=$'\t' read -r pa sa da pb sb db; do
+      [ -z "$pa" ] && continue
+      if [ "$first" -eq 0 ]; then printf ','; fi
+      first=0
+      printf '{"pathA":"%s","sizeA":%s,"modifiedA":"%s","pathB":"%s","sizeB":%s,"modifiedB":"%s"}' \
+        "$(json_escape "$pa")" "$sa" "$(json_escape "$da")" \
+        "$(json_escape "$pb")" "$sb" "$(json_escape "$db")"
+    done <<EOF
+$similar_out
 EOF
     printf ']}\n'
     return 0
@@ -419,6 +522,18 @@ EOF
       printf '    - %s [%s%s]\n' "$fpath" "$fdate" "$pages"
     done <<EOF
 $exact_out
+EOF
+  fi
+
+  if [ -z "$similar_out" ]; then
+    printf 'Similar-name non-identical pairs (user must choose): none found\n'
+  else
+    printf 'Similar-name non-identical pairs (user must choose):\n'
+    while IFS=$'\t' read -r pa sa da pb sb db; do
+      [ -z "$pa" ] && continue
+      printf '  - %s (%s bytes, %s)  vs  %s (%s bytes, %s)\n' "$pa" "$sa" "$da" "$pb" "$sb" "$db"
+    done <<EOF
+$similar_out
 EOF
   fi
 }

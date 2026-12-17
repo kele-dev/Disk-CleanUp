@@ -214,13 +214,18 @@ try {
         }
     }
 
-    # 6. Measure missing path
-    Run-TestCase 'Measure with missing path exits non-zero cleanly' {
+    # 6. Measure missing path & illegal path characters
+    Run-TestCase 'Measure with missing path or illegal characters exits non-zero cleanly' {
         $missing = Join-Path $TempRoot 'does-not-exist-xyz'
         $res = Invoke-Audit @('-Action', 'Measure', '-Path', $missing)
         Assert-True ($res.ExitCode -gt 0) "Expected positive non-zero exit code, got $($res.ExitCode)"
         $combined = $res.StdOut + "`n" + $res.StdErr
         Assert-True ($combined -notmatch 'At line:') "Expected no raw stack trace, got: $combined"
+
+        $resBad = Invoke-Audit @('-Action', 'Measure', '-Path', 'C:\bad|path')
+        Assert-True ($resBad.ExitCode -gt 0) "Expected positive non-zero exit code for illegal path, got $($resBad.ExitCode)"
+        $combinedBad = $resBad.StdOut + "`n" + $resBad.StdErr
+        Assert-True ($combinedBad -notmatch 'At line:') "Expected no raw stack trace for illegal path, got: $combinedBad"
     }
 
     # 7. CheckApp installed binary
@@ -232,24 +237,34 @@ try {
         Assert-True (@($obj.Matches).Count -ge 1) "Expected at least 1 match"
     }
 
-    # 8. CheckApp nonexistent app (fail-closed AMBIGUOUS if environment restricts registry/Appx)
+    # 8. CheckApp nonexistent app (independent critical-source probe: HKLM Uninstall + Appx)
     Run-TestCase 'CheckApp reports NOT_FOUND (or fail-closed AMBIGUOUS when restricted) for nonexistent app' {
         $res = Invoke-Audit @('-Action', 'CheckApp', '-Name', '__NonExistentApp_9f8a7b6c__', '-Json')
         Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
         $obj = $res.StdOut | ConvertFrom-Json
         Assert-True (@($obj.Matches).Count -eq 0) "Expected 0 matches"
 
-        $regAccessible = $true
+        $criticalReadable = $true
         try {
             [void](Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction Stop)
         } catch {
-            $regAccessible = $false
+            $criticalReadable = $false
+        }
+        if ($criticalReadable) {
+            $appxCmd = Get-Command -Name 'Get-AppxPackage' -ErrorAction SilentlyContinue
+            if ($null -ne $appxCmd) {
+                try {
+                    [void](Get-AppxPackage -ErrorAction Stop)
+                } catch {
+                    $criticalReadable = $false
+                }
+            }
         }
 
-        if ($regAccessible -and @($obj.Warnings).Count -eq 0) {
-            Assert-True ($obj.Verdict -eq 'NOT_FOUND') "Expected NOT_FOUND when all sources readable, got $($obj.Verdict)"
+        if ($criticalReadable) {
+            Assert-True ($obj.Verdict -eq 'NOT_FOUND') "Expected NOT_FOUND when critical sources are readable, got $($obj.Verdict)"
         } else {
-            Assert-True ($obj.Verdict -eq 'AMBIGUOUS') "Expected fail-closed AMBIGUOUS when install sources restricted, got $($obj.Verdict)"
+            Assert-True ($obj.Verdict -eq 'AMBIGUOUS') "Expected fail-closed AMBIGUOUS when critical sources are restricted, got $($obj.Verdict)"
             Assert-True (@($obj.Warnings).Count -ge 1) "Expected warnings explaining restricted install sources"
         }
     }
@@ -298,6 +313,29 @@ try {
         Assert-True (@($obj.ExactGroups).Count -eq 0) "Expected 0 exact groups"
         Assert-True (@($obj.SimilarNamePairs).Count -eq 0) "Expected 0 similar pairs"
         Assert-True ([int]$obj.ScannedFiles -eq 0) "Expected 0 scanned files"
+    }
+
+    # 12. Duplicates illegal path characters exit cleanly without stack trace
+    Run-TestCase 'Duplicates with illegal path characters exits non-zero cleanly' {
+        $resBad = Invoke-Audit @('-Action', 'Duplicates', '-Path', 'C:\bad|path')
+        Assert-True ($resBad.ExitCode -gt 0) "Expected positive non-zero exit code, got $($resBad.ExitCode)"
+        $combinedBad = $resBad.StdOut + "`n" + $resBad.StdErr
+        Assert-True ($combinedBad -notmatch 'At line:') "Expected no raw stack trace for illegal path, got: $combinedBad"
+    }
+
+    # 13. Duplicates caps SimilarNamePairs to prevent O(n^2) explosion on large dated folders
+    Run-TestCase 'Duplicates caps SimilarNamePairs on large same-stem series' {
+        $SeriesDir = Join-Path $TempRoot 'series-fixture'
+        [void][IO.Directory]::CreateDirectory($SeriesDir)
+        for ($n = 1; $n -le 30; $n++) {
+            $fname = ("photo ({0}).txt" -f $n)
+            $bytes = [Text.Encoding]::UTF8.GetBytes(("unique-content-number-{0}-padding" -f $n) * 40)
+            [IO.File]::WriteAllBytes((Join-Path $SeriesDir $fname), $bytes)
+        }
+        $resSeries = Invoke-Audit @('-Action', 'Duplicates', '-Path', $SeriesDir, '-MinSizeMB', '0', '-Json')
+        Assert-True ($resSeries.ExitCode -eq 0) "Expected exit 0, got $($resSeries.ExitCode). StdErr: $($resSeries.StdErr)"
+        $objSeries = $resSeries.StdOut | ConvertFrom-Json
+        Assert-True (@($objSeries.SimilarNamePairs).Count -le 200) "Expected SimilarNamePairs to be capped <= 200, got $(@($objSeries.SimilarNamePairs).Count)"
     }
 }
 finally {

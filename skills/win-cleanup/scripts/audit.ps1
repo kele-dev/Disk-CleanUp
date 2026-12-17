@@ -317,7 +317,13 @@ function Invoke-MeasureAction {
         }
     } else {
         $mode = 'DrillDown'
-        if (-not (Test-Path -LiteralPath $TargetPath)) {
+        $pathExists = $false
+        try {
+            $pathExists = Test-Path -LiteralPath $TargetPath -ErrorAction Stop
+        } catch {
+            Exit-CleanError "Invalid path: $TargetPath ($($_.Exception.Message))"
+        }
+        if (-not $pathExists) {
             Exit-CleanError "Path not found: $TargetPath"
         }
 
@@ -443,12 +449,12 @@ function Invoke-CheckAppAction {
 
     # 1. Registry Uninstall keys (HKLM, WOW6432Node, HKCU)
     $regRoots = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
-        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+        @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $false },
+        @{ Path = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $true },
+        @{ Path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $false }
     )
-    foreach ($regRoot in $regRoots) {
-        if (-not (Test-Path -LiteralPath $regRoot)) { continue }
+    foreach ($regEntry in $regRoots) {
+        $regRoot = $regEntry.Path
         try {
             $subKeys = @(Get-ChildItem -LiteralPath $regRoot -ErrorAction Stop)
             foreach ($sk in $subKeys) {
@@ -471,6 +477,11 @@ function Invoke-CheckAppAction {
                 } catch {
                     # Ignore single unreadable subkey
                 }
+            }
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            if (-not $regEntry.Optional) {
+                $criticalFailures++
+                $warnings.Add("Could not find $regRoot")
             }
         } catch {
             $criticalFailures++
@@ -603,7 +614,17 @@ function Invoke-DuplicatesAction {
         [int]$FileCap
     )
 
-    if ([string]::IsNullOrWhiteSpace($TargetPath) -or -not (Test-Path -LiteralPath $TargetPath)) {
+    if ([string]::IsNullOrWhiteSpace($TargetPath)) {
+        Exit-CleanError "Duplicates requires an existing -Path."
+    }
+
+    $pathExists = $false
+    try {
+        $pathExists = Test-Path -LiteralPath $TargetPath -ErrorAction Stop
+    } catch {
+        Exit-CleanError "Invalid path: '$TargetPath' ($($_.Exception.Message))"
+    }
+    if (-not $pathExists) {
         Exit-CleanError "Duplicates requires an existing -Path. Not found: '$TargetPath'"
     }
 
@@ -611,7 +632,11 @@ function Invoke-DuplicatesAction {
         Exit-CleanError "Parameter -MinSizeMB must be >= 0."
     }
 
-    $rootInfo = Get-Item -LiteralPath $TargetPath -Force -ErrorAction Stop
+    try {
+        $rootInfo = Get-Item -LiteralPath $TargetPath -Force -ErrorAction Stop
+    } catch {
+        Exit-CleanError "Cannot inspect path: '$TargetPath' ($($_.Exception.Message))"
+    }
     if (-not $rootInfo.PSIsContainer) {
         Exit-CleanError "Duplicates -Path must be a directory: $TargetPath"
     }
@@ -713,12 +738,31 @@ function Invoke-DuplicatesAction {
     }
 
     $similarPairs = New-Object 'System.Collections.Generic.List[object]'
+    $maxSimilarPairs = 200
+    $maxGroupForPairs = 25
+    $similarTruncated = $false
     foreach ($k in $byStemExt.Keys) {
+        if ($similarPairs.Count -ge $maxSimilarPairs) {
+            $similarTruncated = $true
+            break
+        }
         $groupFiles = @($byStemExt[$k] | Sort-Object FullName)
         if ($groupFiles.Count -lt 2) { continue }
+        if ($groupFiles.Count -gt $maxGroupForPairs) {
+            $similarTruncated = $true
+            $groupFiles = @($groupFiles | Select-Object -First $maxGroupForPairs)
+        }
 
         for ($i = 0; $i -lt $groupFiles.Count; $i++) {
+            if ($similarPairs.Count -ge $maxSimilarPairs) {
+                $similarTruncated = $true
+                break
+            }
             for ($j = $i + 1; $j -lt $groupFiles.Count; $j++) {
+                if ($similarPairs.Count -ge $maxSimilarPairs) {
+                    $similarTruncated = $true
+                    break
+                }
                 $fa = $groupFiles[$i]
                 $fb = $groupFiles[$j]
 
@@ -743,11 +787,12 @@ function Invoke-DuplicatesAction {
     }
 
     $result = [PSCustomObject]@{
-        RootPath         = $rootInfo.FullName
-        MinSizeMB        = $MinMB
-        ScannedFiles     = $collected.Count
-        ExactGroups      = $sortedExact
-        SimilarNamePairs = $similarPairs.ToArray()
+        RootPath              = $rootInfo.FullName
+        MinSizeMB             = $MinMB
+        ScannedFiles          = $collected.Count
+        ExactGroups           = $sortedExact
+        SimilarNamePairs      = $similarPairs.ToArray()
+        SimilarPairsTruncated = $similarTruncated
     }
 
     if ($Json) {
