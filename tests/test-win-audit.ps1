@@ -1,0 +1,317 @@
+﻿# Integration tests for skills/win-cleanup/scripts/audit.ps1
+# Compatible with Windows PowerShell 5.1+ and PowerShell 7+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$AuditScript = Join-Path $RepoRoot 'skills\win-cleanup\scripts\audit.ps1'
+
+$script:Passed = 0
+$script:Failed = 0
+
+function Invoke-Audit {
+    param(
+        [string[]]$Arguments
+    )
+
+    if (-not (Test-Path -LiteralPath $AuditScript)) {
+        return [PSCustomObject]@{
+            ExitCode = -1
+            StdOut   = ''
+            StdErr   = "Script not found: $AuditScript"
+        }
+    }
+
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'powershell.exe'
+    $quotedArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $AuditScript + '"'))
+    foreach ($a in $Arguments) {
+        if ($a -match '\s') {
+            $quotedArgs += ('"' + $a.Replace('"', '\"') + '"')
+        } else {
+            $quotedArgs += $a
+        }
+    }
+    $psi.Arguments = ($quotedArgs -join ' ')
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+
+    return [PSCustomObject]@{
+        ExitCode = $proc.ExitCode
+        StdOut   = $stdout
+        StdErr   = $stderr
+    }
+}
+
+function Assert-True {
+    param(
+        [bool]$Condition,
+        [string]$Message
+    )
+    if (-not $Condition) {
+        throw "Assertion failed: $Message"
+    }
+}
+
+function Run-TestCase {
+    param(
+        [string]$Name,
+        [scriptblock]$Body
+    )
+    try {
+        & $Body
+        $script:Passed++
+        Write-Output "PASS: $Name"
+    } catch {
+        $script:Failed++
+        Write-Output "FAIL: $Name — $($_.Exception.Message)"
+    }
+}
+
+$TempRoot = Join-Path ([IO.Path]::GetTempPath()) ("disk-cleanup-test-" + [Guid]::NewGuid().ToString('N'))
+$JunctionPath = $null
+
+try {
+    [void][IO.Directory]::CreateDirectory($TempRoot)
+
+    # Measure fixture with spaces and PowerShell wildcard characters [ ]
+    $MeasureRoot = Join-Path $TempRoot 'measure-fixture'
+    $BigDir = Join-Path $MeasureRoot 'Big Folder [1]'
+    $MedDir = Join-Path $MeasureRoot 'Medium Folder'
+    $SmallDir = Join-Path $MeasureRoot 'Small Folder'
+    [void][IO.Directory]::CreateDirectory($BigDir)
+    [void][IO.Directory]::CreateDirectory($MedDir)
+    [void][IO.Directory]::CreateDirectory($SmallDir)
+
+    [IO.File]::WriteAllBytes((Join-Path $BigDir 'big.bin'), (New-Object byte[] 12288))
+    [IO.File]::WriteAllBytes((Join-Path $MedDir 'med.bin'), (New-Object byte[] 6144))
+    [IO.File]::WriteAllBytes((Join-Path $SmallDir 'small.bin'), (New-Object byte[] 1024))
+
+    # Junction fixture
+    $JunctionRoot = Join-Path $TempRoot 'junction-fixture'
+    [void][IO.Directory]::CreateDirectory($JunctionRoot)
+    [IO.File]::WriteAllBytes((Join-Path $JunctionRoot 'real.bin'), (New-Object byte[] 4096))
+    $JunctionCandidate = Join-Path $JunctionRoot 'LinkToBig'
+    try {
+        $mkPsi = New-Object System.Diagnostics.ProcessStartInfo
+        $mkPsi.FileName = 'cmd.exe'
+        $mkPsi.Arguments = "/c mklink /J `"$JunctionCandidate`" `"$BigDir`""
+        $mkPsi.RedirectStandardOutput = $true
+        $mkPsi.RedirectStandardError = $true
+        $mkPsi.UseShellExecute = $false
+        $mkPsi.CreateNoWindow = $true
+        $mkProc = New-Object System.Diagnostics.Process
+        $mkProc.StartInfo = $mkPsi
+        [void]$mkProc.Start()
+        [void]$mkProc.StandardOutput.ReadToEnd()
+        [void]$mkProc.StandardError.ReadToEnd()
+        $mkProc.WaitForExit()
+        if ($mkProc.ExitCode -eq 0 -and (Test-Path -LiteralPath $JunctionCandidate)) {
+            $JunctionPath = $JunctionCandidate
+        }
+    } catch {
+        $JunctionPath = $null
+    }
+
+    # Duplicates fixture
+    $DupRoot = Join-Path $TempRoot 'dup-fixture'
+    $DupSub = Join-Path $DupRoot 'sub [1]'
+    [void][IO.Directory]::CreateDirectory($DupSub)
+
+    $contentA = New-Object byte[] 2048
+    for ($i = 0; $i -lt $contentA.Length; $i++) { $contentA[$i] = [byte](($i * 13 + 7) % 251) }
+    $contentB = New-Object byte[] 2048
+    for ($i = 0; $i -lt $contentB.Length; $i++) { $contentB[$i] = [byte](($i * 17 + 3) % 251) }
+    $contentC = New-Object byte[] 2060
+    for ($i = 0; $i -lt $contentC.Length; $i++) { $contentC[$i] = [byte](($i * 19 + 5) % 251) }
+
+    [IO.File]::WriteAllBytes((Join-Path $DupRoot 'doc.txt'), $contentA)
+    [IO.File]::WriteAllBytes((Join-Path $DupSub 'doc-copy.txt'), $contentA)
+    [IO.File]::WriteAllBytes((Join-Path $DupRoot 'report.txt'), $contentB)
+    [IO.File]::WriteAllBytes((Join-Path $DupRoot 'report-final.txt'), $contentC)
+    [IO.File]::WriteAllBytes((Join-Path $DupRoot 'tiny.txt'), (New-Object byte[] 100))
+
+    $EmptyDir = Join-Path $TempRoot 'empty-fixture'
+    [void][IO.Directory]::CreateDirectory($EmptyDir)
+
+    # Find an unused drive letter for negative Baseline test
+    $usedDrives = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() })
+    $unusedDrive = $null
+    foreach ($letter in @('Z','Y','X','W','V','U','T','S','R','Q','P','O','N','M')) {
+        if ($usedDrives -notcontains $letter) {
+            $unusedDrive = $letter
+            break
+        }
+    }
+
+    # 1. Baseline JSON on C:
+    Run-TestCase 'Baseline -Drive C -Json returns valid GiB and decimal GB metrics' {
+        $res = Invoke-Audit @('-Action', 'Baseline', '-Drive', 'C', '-Json')
+        Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+        $obj = $res.StdOut | ConvertFrom-Json
+        Assert-True ($obj.Drive -eq 'C') "Expected Drive C, got $($obj.Drive)"
+        Assert-True ([double]$obj.TotalGiB -gt 0) "Expected TotalGiB > 0"
+        Assert-True ([double]$obj.FreeGiB -ge 0) "Expected FreeGiB >= 0"
+        Assert-True ([double]$obj.TotalGB -gt [double]$obj.TotalGiB) "Expected decimal TotalGB > binary TotalGiB"
+        Assert-True ([double]$obj.FreeGB -ge [double]$obj.FreeGiB) "Expected decimal FreeGB >= binary FreeGiB"
+    }
+
+    # 2. Baseline text on C:
+    Run-TestCase 'Baseline -Drive C text output includes GiB and GB units' {
+        $res = Invoke-Audit @('-Action', 'Baseline', '-Drive', 'C')
+        Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+        Assert-True ($res.StdOut -match 'GiB') "Expected GiB in output"
+        Assert-True ($res.StdOut -match '\bGB\b') "Expected GB in output"
+    }
+
+    # 3. Baseline invalid drive
+    Run-TestCase 'Baseline with unused drive exits non-zero cleanly without stack trace' {
+        Assert-True ($null -ne $unusedDrive) "No unused drive letter available"
+        $res = Invoke-Audit @('-Action', 'Baseline', '-Drive', $unusedDrive)
+        Assert-True ($res.ExitCode -gt 0) "Expected positive non-zero exit code for unused drive $unusedDrive, got $($res.ExitCode)"
+        $combined = $res.StdOut + "`n" + $res.StdErr
+        Assert-True ($combined -notmatch 'At line:') "Expected no raw PowerShell stack trace, got: $combined"
+    }
+
+    # 4. Measure fixture with spaces and brackets [ ] + Top
+    Run-TestCase 'Measure handles spaces, brackets [ ], sorting, and -Top' {
+        $res = Invoke-Audit @('-Action', 'Measure', '-Path', $MeasureRoot, '-Top', '2', '-Json')
+        Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+        $obj = $res.StdOut | ConvertFrom-Json
+        $items = @($obj.Items)
+        Assert-True ($items.Count -eq 2) "Expected 2 items, got $($items.Count)"
+        Assert-True ($items[0].Path.EndsWith('Big Folder [1]')) "Expected first item Big Folder [1], got $($items[0].Path)"
+        Assert-True ([int64]$items[0].Bytes -eq 12288) "Expected 12288 bytes, got $($items[0].Bytes)"
+        Assert-True ($items[1].Path.EndsWith('Medium Folder')) "Expected second item Medium Folder, got $($items[1].Path)"
+        Assert-True ([int64]$items[1].Bytes -eq 6144) "Expected 6144 bytes, got $($items[1].Bytes)"
+    }
+
+    # 5. Measure junction / reparse point safety
+    Run-TestCase 'Measure skips reparse points / junctions without double-counting' {
+        if ($null -eq $JunctionPath) {
+            Write-Output "INFO: Junction creation skipped by environment; verifying non-junction measurement"
+            $res = Invoke-Audit @('-Action', 'Measure', '-Path', $JunctionRoot, '-Json')
+            Assert-True ($res.ExitCode -eq 0) "Expected exit 0"
+        } else {
+            $res = Invoke-Audit @('-Action', 'Measure', '-Path', $JunctionRoot, '-Json')
+            Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+            $obj = $res.StdOut | ConvertFrom-Json
+            $linkItem = @($obj.Items | Where-Object { $_.Path.EndsWith('LinkToBig') })
+            if ($linkItem.Count -gt 0) {
+                Assert-True ([int64]$linkItem[0].Bytes -eq 0) "Expected junction LinkToBig bytes to be 0 (not followed), got $($linkItem[0].Bytes)"
+            }
+            $realItem = @($obj.Items | Where-Object { $_.Path.EndsWith('real.bin') })
+            Assert-True ($realItem.Count -eq 1 -and [int64]$realItem[0].Bytes -eq 4096) "Expected real.bin 4096 bytes"
+        }
+    }
+
+    # 6. Measure missing path
+    Run-TestCase 'Measure with missing path exits non-zero cleanly' {
+        $missing = Join-Path $TempRoot 'does-not-exist-xyz'
+        $res = Invoke-Audit @('-Action', 'Measure', '-Path', $missing)
+        Assert-True ($res.ExitCode -gt 0) "Expected positive non-zero exit code, got $($res.ExitCode)"
+        $combined = $res.StdOut + "`n" + $res.StdErr
+        Assert-True ($combined -notmatch 'At line:') "Expected no raw stack trace, got: $combined"
+    }
+
+    # 7. CheckApp installed binary
+    Run-TestCase 'CheckApp reports INSTALLED for powershell' {
+        $res = Invoke-Audit @('-Action', 'CheckApp', '-Name', 'powershell', '-Json')
+        Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+        $obj = $res.StdOut | ConvertFrom-Json
+        Assert-True ($obj.Verdict -eq 'INSTALLED') "Expected INSTALLED, got $($obj.Verdict)"
+        Assert-True (@($obj.Matches).Count -ge 1) "Expected at least 1 match"
+    }
+
+    # 8. CheckApp nonexistent app (fail-closed AMBIGUOUS if environment restricts registry/Appx)
+    Run-TestCase 'CheckApp reports NOT_FOUND (or fail-closed AMBIGUOUS when restricted) for nonexistent app' {
+        $res = Invoke-Audit @('-Action', 'CheckApp', '-Name', '__NonExistentApp_9f8a7b6c__', '-Json')
+        Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+        $obj = $res.StdOut | ConvertFrom-Json
+        Assert-True (@($obj.Matches).Count -eq 0) "Expected 0 matches"
+
+        $regAccessible = $true
+        try {
+            [void](Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction Stop)
+        } catch {
+            $regAccessible = $false
+        }
+
+        if ($regAccessible -and @($obj.Warnings).Count -eq 0) {
+            Assert-True ($obj.Verdict -eq 'NOT_FOUND') "Expected NOT_FOUND when all sources readable, got $($obj.Verdict)"
+        } else {
+            Assert-True ($obj.Verdict -eq 'AMBIGUOUS') "Expected fail-closed AMBIGUOUS when install sources restricted, got $($obj.Verdict)"
+            Assert-True (@($obj.Warnings).Count -ge 1) "Expected warnings explaining restricted install sources"
+        }
+    }
+
+    # 9. CheckApp short or wildcard name -> AMBIGUOUS
+    Run-TestCase 'CheckApp reports AMBIGUOUS for short or wildcard names' {
+        $resShort = Invoke-Audit @('-Action', 'CheckApp', '-Name', 'ab', '-Json')
+        Assert-True ($resShort.ExitCode -eq 0) "Expected exit 0 for short name"
+        $objShort = $resShort.StdOut | ConvertFrom-Json
+        Assert-True ($objShort.Verdict -eq 'AMBIGUOUS') "Expected AMBIGUOUS for 'ab', got $($objShort.Verdict)"
+
+        $resWild = Invoke-Audit @('-Action', 'CheckApp', '-Name', 'App*', '-Json')
+        Assert-True ($resWild.ExitCode -eq 0) "Expected exit 0 for wildcard name"
+        $objWild = $resWild.StdOut | ConvertFrom-Json
+        Assert-True ($objWild.Verdict -eq 'AMBIGUOUS') "Expected AMBIGUOUS for 'App*', got $($objWild.Verdict)"
+    }
+
+    # 10. Duplicates exact SHA-256 vs similar names vs threshold
+    Run-TestCase 'Duplicates separates exact SHA-256 matches from similar-name files and respects MinSizeMB' {
+        $res = Invoke-Audit @('-Action', 'Duplicates', '-Path', $DupRoot, '-MinSizeMB', '0.001', '-Json')
+        Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+        $obj = $res.StdOut | ConvertFrom-Json
+        $exact = @($obj.ExactGroups)
+        Assert-True ($exact.Count -eq 1) "Expected 1 exact duplicate group, got $($exact.Count)"
+        Assert-True ($exact[0].Hash -match '^[0-9A-Fa-f]{64}$') "Expected 64-char SHA-256 hash, got $($exact[0].Hash)"
+        Assert-True (@($exact[0].Files).Count -eq 2) "Expected 2 files in exact group, got $(@($exact[0].Files).Count)"
+        Assert-True ([int64]$exact[0].SizeBytes -eq 2048) "Expected SizeBytes 2048, got $($exact[0].SizeBytes)"
+
+        $similar = @($obj.SimilarNamePairs)
+        Assert-True ($similar.Count -ge 1) "Expected at least 1 similar-name pair for report.txt / report-final.txt"
+        $foundReportPair = @($similar | Where-Object {
+            ($_.NameA -eq 'report.txt' -and $_.NameB -eq 'report-final.txt') -or
+            ($_.NameB -eq 'report.txt' -and $_.NameA -eq 'report-final.txt')
+        })
+        Assert-True ($foundReportPair.Count -eq 1) "Expected similar-name pair (report.txt, report-final.txt)"
+
+        # Verify tiny.txt (100 bytes < 0.001 MB = 1048 bytes) was excluded
+        Assert-True ([int]$obj.ScannedFiles -eq 4) "Expected 4 scanned files above threshold, got $($obj.ScannedFiles)"
+    }
+
+    # 11. Duplicates on empty directory
+    Run-TestCase 'Duplicates handles empty directory cleanly in JSON mode' {
+        $res = Invoke-Audit @('-Action', 'Duplicates', '-Path', $EmptyDir, '-MinSizeMB', '0', '-Json')
+        Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+        $obj = $res.StdOut | ConvertFrom-Json
+        Assert-True (@($obj.ExactGroups).Count -eq 0) "Expected 0 exact groups"
+        Assert-True (@($obj.SimilarNamePairs).Count -eq 0) "Expected 0 similar pairs"
+        Assert-True ([int]$obj.ScannedFiles -eq 0) "Expected 0 scanned files"
+    }
+}
+finally {
+    if ($null -ne $JunctionPath -and (Test-Path -LiteralPath $JunctionPath)) {
+        try { [IO.Directory]::Delete($JunctionPath, $false) } catch { }
+    }
+    if (Test-Path -LiteralPath $TempRoot) {
+        try { [IO.Directory]::Delete($TempRoot, $true) } catch { }
+    }
+}
+
+Write-Output ""
+Write-Output "Summary: $script:Passed passed, $script:Failed failed"
+if ($script:Failed -gt 0) {
+    exit 1
+}
+exit 0
