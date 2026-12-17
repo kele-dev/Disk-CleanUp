@@ -314,6 +314,34 @@ Run-Check 'skills/mac-cleanup/scripts/audit.sh passes bash -n syntax check (when
     }
 }
 
+# --- Documentation checks (README.md & docs/improvement/GOALS.md) ---
+$ReadmePath = Join-Path $RepoRoot 'README.md'
+$GoalsPath  = Join-Path $RepoRoot 'docs\improvement\GOALS.md'
+
+Run-Check 'README.md documents both mac-cleanup and win-cleanup, all 5 agents, migration, and tests' {
+    Test-Guards -FilePath $ReadmePath -RequiredSubstrings @(
+        'skills/mac-cleanup',
+        'skills/win-cleanup',
+        'Claude Code',
+        'Codex',
+        'OpenCode',
+        'Antigravity',
+        'omp',
+        'Migrating from v1',
+        'test-skills.ps1',
+        'test-win-audit.ps1'
+    )
+}
+
+Run-Check 'docs/improvement/GOALS.md reflects multi-OS macOS + Windows scope and 2026-12-17 history' {
+    Test-Guards -FilePath $GoalsPath -RequiredSubstrings @(
+        'macOS',
+        'Windows',
+        'win-cleanup',
+        '2026-12-17'
+    )
+}
+
 Write-Output ""
 Write-Output "Summary: $script:Passed passed, $script:Failed failed"
 if ($script:Failed -gt 0) {
