@@ -7,7 +7,15 @@ allowed-tools: Bash, Read
 
 Reply in the user's language (usually Indonesian). Work read-only until step 3.
 
+Prefer the bundled read-only helper script `<skill-dir>/scripts/audit.sh` (where `<skill-dir>` is the folder containing this `SKILL.md`) for consistent measurements, or use the manual bash fallbacks shown below if the script is unavailable.
+
 ## 1. Baseline
+
+```bash
+bash "<skill-dir>/scripts/audit.sh" baseline
+```
+
+Manual fallback:
 
 ```bash
 df -h / | tail -1
@@ -22,6 +30,14 @@ Local Time Machine snapshots keep deleted data until macOS purges it, so free sp
 ## 2. Measure
 
 Find where the space goes, largest first. Drill down one level at a time; do not guess.
+
+```bash
+bash "<skill-dir>/scripts/audit.sh" measure
+bash "<skill-dir>/scripts/audit.sh" measure "$HOME/Library/Application Support" 15
+bash "<skill-dir>/scripts/audit.sh" measure "$HOME/Downloads" 10
+```
+
+Manual fallback:
 
 ```bash
 cd ~ && du -sh Library/Caches Library/Developer "Library/Application Support" Library/Containers "Library/Group Containers" Library/Logs Downloads Desktop Documents Movies Music Pictures .Trash .npm .cache .gradle .cocoapods 2>/dev/null | sort -rh
@@ -43,7 +59,7 @@ These regenerate or belong to apps that are gone. Delete them, then list each wi
 - Xcode device support: `~/Library/Developer/Xcode/iOS DeviceSupport` (re-created when a device connects), and unavailable simulators with `xcrun simctl delete unavailable`.
 - Leftovers of an app that is confirmed uninstalled (see the check below): its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Preferences/<bundle-id>.plist`. Use exact folder names only. A group container shared by a vendor's apps (such as Adobe or Microsoft `UBF8T346G9.Office`) is a leftover only when no app of that vendor remains; otherwise handle it under step 5.
 
-Before deleting any app's leftovers, prove the app is uninstalled. Search by name and by bundle ID in every install location: `ls /Applications /Applications/Utilities ~/Applications /System/Applications /System/Applications/Utilities | grep -i <name>`, `mdfind "kMDItemCFBundleIdentifier == '<bundle-id>'"`, `command -v <tool>` and `brew list | grep -i <name>` for command-line tools, and `pgrep -il <name>`. Never treat `com.apple.*` folders, `MobileSync` (iPhone backups), `AddressBook`, `CallHistoryDB` or `Knowledge` as leftovers. If you cannot tie a folder to an uninstalled app with certainty, handle it under step 5 (ask first) instead of deleting it.
+Before deleting any app's leftovers, prove the app is uninstalled using `bash "<skill-dir>/scripts/audit.sh" check-app "<name>" "<bundle-id>"` (only auto-delete on `Verdict: NOT_FOUND`; treat `AMBIGUOUS` as step 5). Manual fallback checks every install location: `ls /Applications /Applications/Utilities ~/Applications /System/Applications /System/Applications/Utilities | grep -i <name>`, `mdfind "kMDItemCFBundleIdentifier == '<bundle-id>'"`, `command -v <tool>` and `brew list | grep -i <name>` for command-line tools, and `pgrep -il <name>`. Never treat `com.apple.*` folders, `MobileSync` (iPhone backups), `AddressBook`, `CallHistoryDB` or `Knowledge` as leftovers. If you cannot tie a folder to an uninstalled app with certainty, handle it under step 5 (ask first) instead of deleting it.
 
 ## 4. Never delete
 
@@ -60,7 +76,7 @@ Trash: show the size of `~/.Trash` and its largest items, and empty it only when
 
 Docker: show `docker system df` and ask before `docker system prune`; it removes stopped containers, dangling images and build cache. Never delete `Docker.raw` directly.
 
-Duplicates: compare with `md5 -q`; only byte-identical files are duplicates. Files with similar names but different hashes are versions or other people's documents: list them with size, page count (`mdls -raw -name kMDItemNumberOfPages`) and date, and let the user choose. Never pick for them.
+Duplicates: run `bash "<skill-dir>/scripts/audit.sh" duplicates "$HOME/Downloads" 1` or compare with `md5 -q`; only byte-identical files are duplicates. Files with similar names but different hashes are versions or other people's documents: list them with size, page count (`mdls -raw -name kMDItemNumberOfPages`) and date, and let the user choose. Never pick for them.
 
 ## 6. Files in /Applications or /Library (need sudo)
 

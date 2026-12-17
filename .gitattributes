@@ -1,0 +1,2 @@
+# Preserve Unix LF line endings for macOS shell scripts even on Windows checkouts
+*.sh text eol=lf

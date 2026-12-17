@@ -85,6 +85,62 @@ function Find-BannedPowerShellCommands {
     return $hits.ToArray()
 }
 
+function Find-BannedBashCommands {
+    param([string]$CodeText)
+    $bannedPatterns = @(
+        '\brm\b',
+        '\bunlink\b',
+        '\brmdir\b',
+        '\beval\b',
+        '\btee\b',
+        '\bmv\b',
+        '\bcp\b',
+        '\bchmod\b',
+        '\bchown\b',
+        '\bmktemp\b'
+    )
+    $hits = New-Object 'System.Collections.Generic.List[string]'
+    # Replace multi-line single-quoted strings with newline-preserving placeholders
+    $maskedText = [Regex]::Replace($CodeText, "(?s)'[^']*'", {
+        param($m)
+        $nlCount = ([Regex]::Matches($m.Value, "`n")).Count
+        return ("''" + ("`n" * $nlCount))
+    })
+    $lines = $maskedText -split "`r?`n"
+    $inHeredoc = $false
+    $heredocTag = ''
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($inHeredoc) {
+            if ($line.Trim() -eq $heredocTag) {
+                $inHeredoc = $false
+                $heredocTag = ''
+            }
+            continue
+        }
+        if ($line -match '^\s*#') { continue }
+        if ($line -match "<<-?\s*'?([A-Za-z_][A-Za-z0-9_]*)'?") {
+            $inHeredoc = $true
+            $heredocTag = $Matches[1]
+        }
+        $codePart = [Regex]::Replace($line, '\s+#.*$', '')
+        # Strip single- and double-quoted string literals before checking shell operators/commands
+        $unquoted = [Regex]::Replace($codePart, "'[^']*'", "''")
+        $unquoted = [Regex]::Replace($unquoted, '"(?:\\.|[^"\\])*"', '""')
+        foreach ($pat in $bannedPatterns) {
+            if ($unquoted -match $pat) {
+                $hits.Add(("{0} (line {1})" -f $Matches[0], ($i + 1)))
+            }
+        }
+        # Detect file-writing redirections outside /dev/null and fd duplications (>&2, 2>&1)
+        $noNullRedir = $unquoted -replace '2?>/dev/null', '' -replace '\d*>&\d+', ''
+        if ($noNullRedir -match '(?:^|\s)>{1,2}\s*[^&=\s]') {
+            $hits.Add(("file-redirection (line {0})" -f ($i + 1)))
+        }
+    }
+    return $hits.ToArray()
+}
+
 function Test-PowerShellSyntax {
     param([string]$FilePath)
     Assert-True (Test-Path -LiteralPath $FilePath) "File missing: $FilePath"
@@ -95,7 +151,7 @@ function Test-PowerShellSyntax {
     Assert-True ($errList.Count -eq 0) ("PowerShell parse errors in {0}: {1}" -f $FilePath, (($errList | ForEach-Object { $_.Message }) -join '; '))
 }
 
-# --- Static checker self-test (Review Focus #5) ---
+# --- Static checker self-tests (Review Focus #5) ---
 Run-Check 'Static PowerShell read-only checker ignores comments and catches executable Remove-Item' {
     $safeComment = "# Never call Remove-Item or Clear-RecycleBin here`nWrite-Output 'ok'"
     $hitsSafe = @(Find-BannedPowerShellCommands -CodeText $safeComment)
@@ -104,6 +160,20 @@ Run-Check 'Static PowerShell read-only checker ignores comments and catches exec
     $badCode = "Write-Output 'hi'`nRemove-Item -LiteralPath 'C:\temp\x'"
     $hitsBad = @(Find-BannedPowerShellCommands -CodeText $badCode)
     Assert-True ($hitsBad.Count -ge 1) "Expected Remove-Item to be flagged, got 0 hits"
+}
+
+Run-Check 'Static Bash read-only checker ignores comments/strings and catches executable rm and file writes' {
+    $safeComment = "# Never run rm -rf or eval here`nprintf 'usage: <name> >= 1\n' 2>/dev/null`nawk '`n  if (NR > 1) print 1`n'"
+    $hitsSafe = @(Find-BannedBashCommands -CodeText $safeComment)
+    Assert-True ($hitsSafe.Count -eq 0) "Expected 0 hits on safe bash snippet, got: $($hitsSafe -join ', ')"
+
+    $badCode = "echo hi`nrm -rf /tmp/x"
+    $hitsBad = @(Find-BannedBashCommands -CodeText $badCode)
+    Assert-True ($hitsBad.Count -ge 1) "Expected rm to be flagged, got 0 hits"
+
+    $badWrite = "echo hi > /tmp/out.txt"
+    $hitsWrite = @(Find-BannedBashCommands -CodeText $badWrite)
+    Assert-True ($hitsWrite.Count -ge 1) "Expected file redirection to be flagged, got 0 hits"
 }
 
 # --- Windows cleanup skill checks ---
@@ -150,6 +220,98 @@ Run-Check 'skills/win-cleanup/scripts/audit.ps1 is strictly read-only' {
 Run-Check 'PowerShell AST syntax checks pass for audit.ps1 and test-win-audit.ps1' {
     Test-PowerShellSyntax -FilePath $WinAudit
     Test-PowerShellSyntax -FilePath $WinTest
+}
+
+# --- macOS cleanup skill migration & safety checks ---
+$RootSkill = Join-Path $RepoRoot 'SKILL.md'
+$MacSkill  = Join-Path $RepoRoot 'skills\mac-cleanup\SKILL.md'
+$MacAudit  = Join-Path $RepoRoot 'skills\mac-cleanup\scripts\audit.sh'
+
+Run-Check 'Root SKILL.md is removed and skills/mac-cleanup files exist' {
+    Assert-True (-not (Test-Path -LiteralPath $RootSkill)) "Root SKILL.md should be removed to prevent duplicate skill discovery"
+    Assert-True (Test-Path -LiteralPath $MacSkill) "Missing $MacSkill"
+    Assert-True (Test-Path -LiteralPath $MacAudit) "Missing $MacAudit"
+}
+
+Run-Check 'skills/mac-cleanup/SKILL.md frontmatter is valid' {
+    Test-Frontmatter -FilePath $MacSkill -ExpectedName 'mac-cleanup' -RequiredDescriptionTerms @('Mac', '/mac-cleanup')
+}
+
+Run-Check 'skills/mac-cleanup/SKILL.md preserves all Cycle 001 safety guards and audit.sh integration' {
+    Test-Guards -FilePath $MacSkill -RequiredSubstrings @(
+        'MobileSync',
+        'Never use a wildcard',
+        'empty it only when the user says so',
+        '~/.codex',
+        'com.apple.bird',
+        'simctl delete unavailable',
+        'tmutil listlocalsnapshots /',
+        'audit.sh'
+    )
+}
+
+Run-Check 'skills/mac-cleanup/scripts/audit.sh is strictly read-only and uses LF line endings' {
+    Assert-True (Test-Path -LiteralPath $MacAudit) "Missing $MacAudit"
+    $raw = [IO.File]::ReadAllText($MacAudit)
+    Assert-True (-not $raw.Contains("`r`n")) "audit.sh must use LF line endings, not CRLF"
+    $hits = @(Find-BannedBashCommands -CodeText $raw)
+    Assert-True ($hits.Count -eq 0) "Banned destructive/write commands found in audit.sh: $($hits -join ', ')"
+}
+
+Run-Check 'skills/mac-cleanup/scripts/audit.sh passes bash -n syntax check (when runnable bash is available)' {
+    Assert-True (Test-Path -LiteralPath $MacAudit) "Missing $MacAudit"
+    $candidates = New-Object 'System.Collections.Generic.List[string]'
+    if (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') {
+        $candidates.Add('C:\Program Files\Git\bin\bash.exe')
+    }
+    foreach ($cmd in @(Get-Command -Name 'bash' -All -ErrorAction SilentlyContinue)) {
+        if ($cmd.Source -and ($candidates -notcontains $cmd.Source)) {
+            $candidates.Add($cmd.Source)
+        }
+    }
+
+    $workingBash = $null
+    foreach ($cand in $candidates) {
+        try {
+            $probe = New-Object System.Diagnostics.ProcessStartInfo
+            $probe.FileName = $cand
+            $probe.Arguments = '-c "exit 0"'
+            $probe.RedirectStandardOutput = $true
+            $probe.RedirectStandardError = $true
+            $probe.UseShellExecute = $false
+            $probe.CreateNoWindow = $true
+            $p = New-Object System.Diagnostics.Process
+            $p.StartInfo = $probe
+            [void]$p.Start()
+            [void]$p.StandardOutput.ReadToEnd()
+            [void]$p.StandardError.ReadToEnd()
+            $p.WaitForExit()
+            if ($p.ExitCode -eq 0) {
+                $workingBash = $cand
+                break
+            }
+        } catch {
+            # Try next candidate
+        }
+    }
+
+    if ($null -eq $workingBash) {
+        Write-Output "INFO: no runnable bash interpreter available in this environment; skipping bash -n syntax check"
+    } else {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $workingBash
+        $psi.Arguments = ('-n "' + $MacAudit + '"')
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        [void]$proc.Start()
+        $err = $proc.StandardError.ReadToEnd()
+        $proc.WaitForExit()
+        Assert-True ($proc.ExitCode -eq 0) "bash -n failed (exit $($proc.ExitCode)): $err"
+    }
 }
 
 Write-Output ""
