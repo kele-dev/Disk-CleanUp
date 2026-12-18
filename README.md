@@ -2,7 +2,9 @@
 
 [![Release](https://img.shields.io/github/v/release/kele-dev/Disk-CleanUp)](https://github.com/kele-dev/Disk-CleanUp/releases/latest) [![License](https://img.shields.io/github/license/kele-dev/Disk-CleanUp)](LICENSE)
 
-An agent skill (`mac-cleanup`) that frees disk space on a Mac safely. It works in Claude Code, Codex, Antigravity, OpenCode and omp.
+Agent skills that free disk space safely: `mac-cleanup` for macOS (the repository root) and `linux-cleanup` for Linux and WSL (the `linux-cleanup` folder). They work in Claude Code, Codex, Antigravity, OpenCode and omp.
+
+The sections below describe `mac-cleanup`. For Linux, see [Linux](#linux).
 
 ## Install
 
@@ -83,6 +85,27 @@ Update with `git -C ~/.claude/skills/mac-cleanup pull` (use your agent's skills 
 - macOS
 - Optional: Full Disk Access for your terminal app, so sizes of protected folders are counted
 - An agent that loads `SKILL.md` skills: Claude Code, Codex, Antigravity, OpenCode or omp
+
+## Linux
+
+`linux-cleanup` follows the same rules, with Linux paths and tools.
+
+Install: clone the repository anywhere, then link the `linux-cleanup` folder into your agent's skills folder (see the table above). Example for Claude Code:
+
+```bash
+git clone https://github.com/kele-dev/Disk-CleanUp.git ~/.local/share/disk-cleanup
+ln -s ~/.local/share/disk-cleanup/linux-cleanup ~/.claude/skills/linux-cleanup
+```
+
+Type `/linux-cleanup`, or ask in plain words as above.
+
+- **Deleted without asking**: caches under `~/.cache` of tools that are not running (pip, Poetry, Yarn, Go build cache, thumbnails, closed browsers), npm, Gradle and Cargo download caches, and `pnpm store prune`, `go clean -cache`, `pip cache purge` where installed.
+- **Never deleted**: system folders (`/usr`, `/etc`, `/boot`, `/var/lib` and others), swap files, keys (`~/.ssh`, `~/.gnupg`, keyrings), browser profiles, synced folders, and the files of AI coding agents.
+- **Asks first**: personal folders, the Trash (`~/.local/share/Trash`), leftovers in `~/.config` and `~/.local/share`, model downloads, Docker, and duplicates (equal size and identical `md5sum` only).
+- **Needs sudo**: the skill never runs `sudo`. It gives you the commands for the package cache (apt, dnf, pacman, zypper), the systemd journal, unused Flatpak runtimes and old Snap revisions, and shows what `apt-get autoremove` would remove before you run it.
+- **WSL**: Windows gets the space back only after you compact the WSL disk from Windows.
+
+Requirements: Linux with Bash and GNU coreutils.
 
 ## License
 
