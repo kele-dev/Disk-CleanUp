@@ -7,6 +7,8 @@ allowed-tools: Bash, Read
 
 Reply in the user's language (usually Indonesian). Work read-only until step 3.
 
+This skill is for macOS only. If `uname -s` does not print `Darwin`, stop; on Linux, use the linux-cleanup skill from the same repository.
+
 ## 1. Baseline
 
 ```bash
@@ -27,8 +29,8 @@ Find where the space goes, largest first. Scan the home folder once and read the
 T="${TMPDIR:-/tmp}"
 du -xh -d 3 ~ 2>"$T/mac-cleanup-du.err" >"$T/mac-cleanup-du.txt"
 sort -rh "$T/mac-cleanup-du.txt" | head -30
-grep -F "/Library/Application Support/" "$T/mac-cleanup-du.txt" | sort -rh | head -15
-grep -F "/Downloads/" "$T/mac-cleanup-du.txt" | sort -rh | head -10
+grep -F "$HOME/Library/Application Support/" "$T/mac-cleanup-du.txt" | sort -rh | head -15
+grep -F "$HOME/Downloads/" "$T/mac-cleanup-du.txt" | sort -rh | head -10
 wc -l <"$T/mac-cleanup-du.err"
 ls /Applications /Applications/Utilities ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons /Library/PrivilegedHelperTools | grep -i <vendor>
 ```
