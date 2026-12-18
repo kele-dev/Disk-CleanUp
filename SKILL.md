@@ -30,7 +30,7 @@ sort -rh "$T/mac-cleanup-du.txt" | head -30
 grep -F "/Library/Application Support/" "$T/mac-cleanup-du.txt" | sort -rh | head -15
 grep -F "/Downloads/" "$T/mac-cleanup-du.txt" | sort -rh | head -10
 wc -l <"$T/mac-cleanup-du.err"
-ls /Applications /Applications/Utilities /Library/LaunchAgents /Library/LaunchDaemons /Library/PrivilegedHelperTools | grep -i <vendor>
+ls /Applications /Applications/Utilities ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons /Library/PrivilegedHelperTools | grep -i <vendor>
 ```
 
 The scan can take minutes: give it a long timeout (for example `timeout: 300000` in Claude Code). If the error count is above 0, macOS privacy blocked some folders and their sizes are too low: say so, and mention that giving the terminal app Full Disk Access (System Settings > Privacy & Security) gives full numbers. To go deeper into one folder, run `du -xh -d 1 "<folder>" | sort -rh | head -15`.
@@ -80,6 +80,8 @@ Paths here contain spaces, and one mistake removes the wrong folder. For every i
 Downloads, Desktop, Documents, Pictures, Movies, project folders, documents of any kind: show a table (item, size, note) and ask which to delete. Delete only what the user names, following "How to delete" in step 3. Suggest candidates with a reason, such as an editor file (`.psd`) whose app is uninstalled while a PDF copy exists, or installers (`.dmg`, `.pkg`, `.zip`) already installed.
 
 iPhone and iPad backups (`~/Library/Application Support/MobileSync/Backup`): show their size and tell the user to remove old ones in Finder (select the device, then Manage Backups) rather than deleting the folders.
+
+Leftover login items: a `~/Library/LaunchAgents/<label>.plist` whose app is confirmed uninstalled (the check in step 3) keeps trying to start a program that is gone. Never touch `com.apple.*` agents. For each candidate, show the exact file with `ls -l "<full path>"` and the program it starts with `plutil -p "<full path>" | grep -A3 -E "Program|ProgramArguments"`; if that program still exists, the agent is not a leftover. List the candidates and ask which to remove. For each one the user names, stop it with `launchctl bootout gui/$(id -u) "<full path>"` (an error that it is not loaded is fine), then delete the file as in "How to delete" in step 3.
 
 Trash: show the size of `~/.Trash` and its largest items, and empty it only when the user says so. Items there can still be restored.
 

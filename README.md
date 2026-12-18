@@ -66,6 +66,7 @@ Each item is measured first, checked with `ls -ld`, and deleted with its full pa
 - Emptying `~/.Trash`
 - Model downloads under `~/.cache` (such as Hugging Face, LM Studio, PyTorch, Whisper and Playwright browsers)
 - iPhone and iPad backups (removed in Finder, not by deleting folders)
+- Login items (`~/Library/LaunchAgents`) of apps confirmed uninstalled, stopped with `launchctl` before the file is removed
 - Docker containers, images and build cache (`docker system prune`)
 - Any personal document you have not named
 
