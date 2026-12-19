@@ -341,7 +341,7 @@ Run-Check 'skills/mac-cleanup/SKILL.md frontmatter is valid' {
     Test-Frontmatter -FilePath $MacSkill -ExpectedName 'mac-cleanup' -RequiredDescriptionTerms @('Mac', '/mac-cleanup')
 }
 
-Run-Check 'skills/mac-cleanup/SKILL.md preserves all Cycle 001 safety guards and audit.sh integration' {
+Run-Check 'skills/mac-cleanup/SKILL.md preserves all safety guards and audit.sh integration' {
     Test-Guards -FilePath $MacSkill -RequiredSubstrings @(
         'MobileSync',
         'Never use a wildcard',
@@ -350,6 +350,14 @@ Run-Check 'skills/mac-cleanup/SKILL.md preserves all Cycle 001 safety guards and
         'com.apple.bird',
         'simctl delete unavailable',
         'tmutil listlocalsnapshots /',
+        '~/Library/CloudStorage',
+        '~/Library/Mobile Documents',
+        '~/Library/Keychains',
+        'launchctl bootout',
+        'PrivilegedHelperTools',
+        'How to delete',
+        'xcode-select -p',
+        'mdutil -s /',
         'audit.sh'
     )
 }
@@ -424,14 +432,44 @@ Run-Check 'skills/mac-cleanup/scripts/audit.sh passes bash -n syntax check (when
     }
 }
 
+# --- Linux cleanup skill checks ---
+$RootLinuxSkill = Join-Path $RepoRoot 'linux-cleanup\SKILL.md'
+$LinuxSkill     = Join-Path $RepoRoot 'skills\linux-cleanup\SKILL.md'
+
+Run-Check 'Root linux-cleanup/SKILL.md is absent and skills/linux-cleanup/SKILL.md exists' {
+    Assert-True (-not (Test-Path -LiteralPath $RootLinuxSkill)) "Root linux-cleanup/SKILL.md should not exist; use skills/linux-cleanup/SKILL.md"
+    Assert-True (Test-Path -LiteralPath $LinuxSkill) "Missing $LinuxSkill"
+}
+
+Run-Check 'skills/linux-cleanup/SKILL.md frontmatter is valid' {
+    Test-Frontmatter -FilePath $LinuxSkill -ExpectedName 'linux-cleanup' -RequiredDescriptionTerms @('Linux', '/linux-cleanup')
+}
+
+Run-Check 'skills/linux-cleanup/SKILL.md contains all required Linux safety guards' {
+    Test-Guards -FilePath $LinuxSkill -RequiredSubstrings @(
+        'Never run `sudo`',
+        '/var/lib/docker',
+        '~/.ssh',
+        '~/.claude',
+        '~/.codex',
+        '~/.gemini',
+        '~/.local/share/Trash',
+        'apt-get --dry-run autoremove',
+        'rm -rf --',
+        'How to delete',
+        'WSL'
+    )
+}
+
 # --- Documentation checks (README.md & docs/improvement/GOALS.md) ---
 $ReadmePath = Join-Path $RepoRoot 'README.md'
 $GoalsPath  = Join-Path $RepoRoot 'docs\improvement\GOALS.md'
 
-Run-Check 'README.md documents both mac-cleanup and win-cleanup, all 5 agents, migration, and tests' {
+Run-Check 'README.md documents mac-cleanup, win-cleanup, linux-cleanup, all 5 agents, migration, and tests' {
     Test-Guards -FilePath $ReadmePath -RequiredSubstrings @(
         'skills/mac-cleanup',
         'skills/win-cleanup',
+        'skills/linux-cleanup',
         'Claude Code',
         'Codex',
         'OpenCode',
@@ -443,12 +481,14 @@ Run-Check 'README.md documents both mac-cleanup and win-cleanup, all 5 agents, m
     )
 }
 
-Run-Check 'docs/improvement/GOALS.md reflects multi-OS macOS + Windows scope and 2026-12-17 history' {
+Run-Check 'docs/improvement/GOALS.md reflects multi-OS macOS + Windows + Linux scope' {
     Test-Guards -FilePath $GoalsPath -RequiredSubstrings @(
         'macOS',
         'Windows',
+        'Linux',
+        'mac-cleanup',
         'win-cleanup',
-        '2026-12-17'
+        'linux-cleanup'
     )
 }
 
