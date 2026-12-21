@@ -381,6 +381,7 @@ Run-Check 'skills/mac-cleanup/scripts/audit.sh is strictly read-only, LF, and Ba
     Assert-True ($raw -match 'Could not query Homebrew packages') "audit.sh check-app must warn and fail closed when brew list fails"
     Assert-True ($raw -match 'ps -eo pid=,comm=') "audit.sh check-app must match running processes literally via ps and grep -iF"
     Assert-True ($raw -notmatch 'pgrep -il') "audit.sh check-app must not pass unescaped app names to pgrep -il"
+    Assert-True ($raw -notmatch '<<') "audit.sh must not use heredocs or here-strings (Bash 3.2 writes temp files and fails on full disks)"
     Assert-True ($raw -match 'similarNamePairs|Similar-name') "audit.sh duplicates must detect similar-name non-identical files"
     Assert-True ($raw -match '\^\[0-9\]\+\(\\\.\[0-9\]\+\)\?\$') "audit.sh duplicates must validate min_mb numerically"
 }

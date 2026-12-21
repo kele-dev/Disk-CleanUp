@@ -6,13 +6,12 @@
 set -u
 
 usage() {
-  cat <<'EOF' >&2
-Usage:
-  audit.sh baseline [--json]
-  audit.sh measure [path] [top] [--json]
-  audit.sh check-app <name> [bundle-id] [--json]
-  audit.sh duplicates <dir> [min_mb] [--json]
-EOF
+  printf '%s\n' \
+    'Usage:' \
+    '  audit.sh baseline [--json]' \
+    '  audit.sh measure [path] [top] [--json]' \
+    '  audit.sh check-app <name> [bundle-id] [--json]' \
+    '  audit.sh duplicates <dir> [min_mb] [--json]' >&2
   exit 1
 }
 
@@ -160,14 +159,14 @@ do_measure() {
   if [ "$JSON_MODE" -eq 1 ]; then
     printf '{"mode":"%s","rootPath":"%s","items":[' "$(json_escape "$mode")" "$(json_escape "$label")"
     local first=1
-    while IFS=$'\t' read -r sz pth; do
-      [ -z "$sz" ] && continue
-      if [ "$first" -eq 0 ]; then printf ','; fi
-      first=0
-      printf '{"size":"%s","path":"%s"}' "$(json_escape "$sz")" "$(json_escape "$pth")"
-    done <<EOF
-$output
-EOF
+    printf '%s\n' "$output" | {
+      while IFS=$'\t' read -r sz pth; do
+        [ -z "$sz" ] && continue
+        if [ "$first" -eq 0 ]; then printf ','; fi
+        first=0
+        printf '{"size":"%s","path":"%s"}' "$(json_escape "$sz")" "$(json_escape "$pth")"
+      done
+    }
     printf ']}\n'
     return 0
   fi
@@ -217,19 +216,20 @@ do_check_app() {
     warnings="${warnings}Could not read /Applications"$'\n'
   fi
 
-  local dir ls_out entry
+  local dir ls_out entry app_matches
   for dir in "/Applications" "/Applications/Utilities" "$HOME/Applications" "/System/Applications" "/System/Applications/Utilities"; do
     if [ -d "$dir" ]; then
       if ls_out="$(ls -- "$dir" 2>/dev/null)"; then
         entry="$(printf '%s\n' "$ls_out" | grep -iF -- "$name" || true)"
         if [ -n "$entry" ]; then
           found=1
-          while IFS= read -r line; do
+          app_matches="$(printf '%s\n' "$entry" | while IFS= read -r line; do
             [ -z "$line" ] && continue
-            matches="${matches}[AppDir] ${dir}/${line}"$'\n'
-          done <<EOF
-$entry
-EOF
+            printf '[AppDir] %s/%s\n' "$dir" "$line"
+          done)"
+          if [ -n "$app_matches" ]; then
+            matches="${matches}${app_matches}"$'\n'
+          fi
         fi
       else
         warnings="${warnings}Could not read ${dir}"$'\n'
@@ -244,16 +244,17 @@ EOF
         ;;
       *)
         if command -v mdfind >/dev/null 2>&1; then
-          local md_out
+          local md_out md_matches
           if md_out="$(mdfind "kMDItemCFBundleIdentifier == '${bundle_id}'" 2>/dev/null)"; then
             if [ -n "$md_out" ]; then
               found=1
-              while IFS= read -r line; do
+              md_matches="$(printf '%s\n' "$md_out" | while IFS= read -r line; do
                 [ -z "$line" ] && continue
-                matches="${matches}[mdfind] ${line}"$'\n'
-              done <<EOF
-$md_out
-EOF
+                printf '[mdfind] %s\n' "$line"
+              done)"
+              if [ -n "$md_matches" ]; then
+                matches="${matches}${md_matches}"$'\n'
+              fi
             fi
           else
             warnings="${warnings}mdfind query failed for ${bundle_id}"$'\n'
@@ -273,34 +274,36 @@ EOF
   fi
 
   if command -v brew >/dev/null 2>&1; then
-    local brew_list brew_hits
+    local brew_list brew_hits brew_matches
     if brew_list="$(brew list 2>/dev/null)"; then
       brew_hits="$(printf '%s\n' "$brew_list" | grep -iF -- "$name" || true)"
       if [ -n "$brew_hits" ]; then
         found=1
-        while IFS= read -r line; do
+        brew_matches="$(printf '%s\n' "$brew_hits" | while IFS= read -r line; do
           [ -z "$line" ] && continue
-          matches="${matches}[Homebrew] ${line}"$'\n'
-        done <<EOF
-$brew_hits
-EOF
+          printf '[Homebrew] %s\n' "$line"
+        done)"
+        if [ -n "$brew_matches" ]; then
+          matches="${matches}${brew_matches}"$'\n'
+        fi
       fi
     else
       warnings="${warnings}Could not query Homebrew packages via brew list"$'\n'
     fi
   fi
 
-  local ps_out proc_hits
+  local ps_out proc_hits proc_matches
   if ps_out="$(ps -eo pid=,comm= 2>/dev/null)"; then
     proc_hits="$(printf '%s\n' "$ps_out" | grep -iF -- "$name" || true)"
     if [ -n "$proc_hits" ]; then
       found=1
-      while IFS= read -r line; do
+      proc_matches="$(printf '%s\n' "$proc_hits" | while IFS= read -r line; do
         [ -z "$line" ] && continue
-        matches="${matches}[Process] ${line}"$'\n'
-      done <<EOF
-$proc_hits
-EOF
+        printf '[Process] %s\n' "$line"
+      done)"
+      if [ -n "$proc_matches" ]; then
+        matches="${matches}${proc_matches}"$'\n'
+      fi
     fi
   else
     warnings="${warnings}Could not inspect running processes via ps"$'\n'
@@ -317,24 +320,24 @@ EOF
     printf '{"name":"%s","bundleId":"%s","verdict":"%s","matches":[' \
       "$(json_escape "$name")" "$(json_escape "$bundle_id")" "$verdict"
     local first=1
-    while IFS= read -r line; do
-      [ -z "$line" ] && continue
-      if [ "$first" -eq 0 ]; then printf ','; fi
-      first=0
-      printf '"%s"' "$(json_escape "$line")"
-    done <<EOF
-$matches
-EOF
+    printf '%s\n' "$matches" | {
+      while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        if [ "$first" -eq 0 ]; then printf ','; fi
+        first=0
+        printf '"%s"' "$(json_escape "$line")"
+      done
+    }
     printf '],"warnings":['
     first=1
-    while IFS= read -r line; do
-      [ -z "$line" ] && continue
-      if [ "$first" -eq 0 ]; then printf ','; fi
-      first=0
-      printf '"%s"' "$(json_escape "$line")"
-    done <<EOF
-$warnings
-EOF
+    printf '%s\n' "$warnings" | {
+      while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        if [ "$first" -eq 0 ]; then printf ','; fi
+        first=0
+        printf '"%s"' "$(json_escape "$line")"
+      done
+    }
     printf ']}\n'
     return 0
   fi
@@ -343,23 +346,19 @@ EOF
   printf 'Verdict : %s\n' "$verdict"
   if [ -n "$matches" ]; then
     printf 'Matches :\n'
-    while IFS= read -r line; do
+    printf '%s\n' "$matches" | while IFS= read -r line; do
       [ -z "$line" ] && continue
       printf '  - %s\n' "$line"
-    done <<EOF
-$matches
-EOF
+    done
   else
     printf 'Matches : none\n'
   fi
   if [ -n "$warnings" ]; then
     printf 'Warnings:\n'
-    while IFS= read -r line; do
+    printf '%s\n' "$warnings" | while IFS= read -r line; do
       [ -z "$line" ] && continue
       printf '  - %s\n' "$line"
-    done <<EOF
-$warnings
-EOF
+    done
   fi
 }
 
@@ -415,16 +414,13 @@ do_duplicates() {
     '
   )"
 
-  local hashed=""
-  while IFS=$'\t' read -r fsize fdate fpath; do
+  local hashed
+  hashed="$(printf '%s\n' "$candidates" | while IFS=$'\t' read -r fsize fdate fpath; do
     [ -z "$fpath" ] && continue
-    local h
     h="$(md5 -q -- "$fpath" 2>/dev/null || true)"
     [ -z "$h" ] && continue
-    hashed="${hashed}${h}"$'\t'"${fsize}"$'\t'"${fdate}"$'\t'"${fpath}"$'\n'
-  done <<EOF
-$candidates
-EOF
+    printf '%s\t%s\t%s\t%s\n' "$h" "$fsize" "$fdate" "$fpath"
+  done)"
 
   local exact_out
   exact_out="$(
@@ -495,27 +491,27 @@ EOF
     printf '{"rootPath":"%s","minSizeMB":%s,"exactDuplicateFiles":[' \
       "$(json_escape "$target")" "$min_mb"
     local first=1
-    while IFS=$'\t' read -r h fsize fdate fpath; do
-      [ -z "$fpath" ] && continue
-      if [ "$first" -eq 0 ]; then printf ','; fi
-      first=0
-      printf '{"hash":"%s","sizeBytes":%s,"modified":"%s","path":"%s"}' \
-        "$(json_escape "$h")" "$fsize" "$(json_escape "$fdate")" "$(json_escape "$fpath")"
-    done <<EOF
-$exact_out
-EOF
+    printf '%s\n' "$exact_out" | {
+      while IFS=$'\t' read -r h fsize fdate fpath; do
+        [ -z "$fpath" ] && continue
+        if [ "$first" -eq 0 ]; then printf ','; fi
+        first=0
+        printf '{"hash":"%s","sizeBytes":%s,"modified":"%s","path":"%s"}' \
+          "$(json_escape "$h")" "$fsize" "$(json_escape "$fdate")" "$(json_escape "$fpath")"
+      done
+    }
     printf '],"similarNamePairs":['
     first=1
-    while IFS=$'\t' read -r pa sa da pb sb db; do
-      [ -z "$pa" ] && continue
-      if [ "$first" -eq 0 ]; then printf ','; fi
-      first=0
-      printf '{"pathA":"%s","sizeA":%s,"modifiedA":"%s","pathB":"%s","sizeB":%s,"modifiedB":"%s"}' \
-        "$(json_escape "$pa")" "$sa" "$(json_escape "$da")" \
-        "$(json_escape "$pb")" "$sb" "$(json_escape "$db")"
-    done <<EOF
-$similar_out
-EOF
+    printf '%s\n' "$similar_out" | {
+      while IFS=$'\t' read -r pa sa da pb sb db; do
+        [ -z "$pa" ] && continue
+        if [ "$first" -eq 0 ]; then printf ','; fi
+        first=0
+        printf '{"pathA":"%s","sizeA":%s,"modifiedA":"%s","pathB":"%s","sizeB":%s,"modifiedB":"%s"}' \
+          "$(json_escape "$pa")" "$sa" "$(json_escape "$da")" \
+          "$(json_escape "$pb")" "$sb" "$(json_escape "$db")"
+      done
+    }
     printf ']}\n'
     return 0
   fi
@@ -526,41 +522,39 @@ EOF
   else
     printf 'Exact MD5 duplicate candidates (grouped by hash):\n'
     local cur_hash=""
-    while IFS=$'\t' read -r h fsize fdate fpath; do
-      [ -z "$fpath" ] && continue
-      if [ "$h" != "$cur_hash" ]; then
-        cur_hash="$h"
-        printf '  Hash %s (%s bytes):\n' "$h" "$fsize"
-      fi
-      local pages=""
-      if command -v mdls >/dev/null 2>&1; then
-        local mdls_path="$fpath"
-        case "$mdls_path" in
-          -*) mdls_path="./$mdls_path" ;;
-        esac
-        pages="$(mdls -raw -name kMDItemNumberOfPages -- "$mdls_path" 2>/dev/null || true)"
-        if [ "$pages" = "(null)" ] || [ -z "$pages" ]; then
-          pages=""
-        else
-          pages=", ${pages} pages"
+    printf '%s\n' "$exact_out" | {
+      while IFS=$'\t' read -r h fsize fdate fpath; do
+        [ -z "$fpath" ] && continue
+        if [ "$h" != "$cur_hash" ]; then
+          cur_hash="$h"
+          printf '  Hash %s (%s bytes):\n' "$h" "$fsize"
         fi
-      fi
-      printf '    - %s [%s%s]\n' "$fpath" "$fdate" "$pages"
-    done <<EOF
-$exact_out
-EOF
+        pages=""
+        if command -v mdls >/dev/null 2>&1; then
+          mdls_path="$fpath"
+          case "$mdls_path" in
+            -*) mdls_path="./$mdls_path" ;;
+          esac
+          pages="$(mdls -raw -name kMDItemNumberOfPages -- "$mdls_path" 2>/dev/null || true)"
+          if [ "$pages" = "(null)" ] || [ -z "$pages" ]; then
+            pages=""
+          else
+            pages=", ${pages} pages"
+          fi
+        fi
+        printf '    - %s [%s%s]\n' "$fpath" "$fdate" "$pages"
+      done
+    }
   fi
 
   if [ -z "$similar_out" ]; then
     printf 'Similar-name non-identical pairs (user must choose): none found\n'
   else
     printf 'Similar-name non-identical pairs (user must choose):\n'
-    while IFS=$'\t' read -r pa sa da pb sb db; do
+    printf '%s\n' "$similar_out" | while IFS=$'\t' read -r pa sa da pb sb db; do
       [ -z "$pa" ] && continue
       printf '  - %s (%s bytes, %s)  vs  %s (%s bytes, %s)\n' "$pa" "$sa" "$da" "$pb" "$sb" "$db"
-    done <<EOF
-$similar_out
-EOF
+    done
   fi
 }
 
