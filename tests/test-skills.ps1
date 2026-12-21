@@ -297,6 +297,8 @@ Run-Check 'skills/win-cleanup/SKILL.md frontmatter is valid' {
 Run-Check 'skills/win-cleanup/SKILL.md contains all required Windows safety guards' {
     Test-Guards -FilePath $WinSkill -RequiredSubstrings @(
         '-LiteralPath',
+        'ReparsePoint',
+        'FileAttributes',
         'Never use a wildcard',
         'Recycle Bin',
         'pagefile.sys',

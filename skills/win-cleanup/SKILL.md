@@ -39,7 +39,7 @@ Large directory scans can take minutes on full drives: give them a generous comm
 
 ## 3. Delete safe items without asking
 
-These regenerate or belong to apps confirmed uninstalled. Delete them explicitly using quoted `-LiteralPath` paths (never unquoted variables or wildcards), then list each deleted item with its size in the report:
+These regenerate or belong to apps confirmed uninstalled. Delete them explicitly using quoted `-LiteralPath` paths (never unquoted variables or wildcards), then list each deleted item with its size in the report. Because Windows PowerShell 5.1 `Remove-Item -Recurse -Force` can follow NTFS junctions and directory symlinks, always filter out `ReparsePoint` entries (`Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }`) before recursive deletion (inspect or remove junctions non-recursively with `.Delete()` or `cmd /c rmdir`):
 
 - Non-locked temporary files in `$env:TEMP` (skip files currently held open by running processes; never abort if a locked file throws an error) and crash dumps in `%LOCALAPPDATA%\CrashDumps`.
 - App cache subfolders (`Cache`, `Code Cache`, `GPUCache`, `DawnCache`) under `%LOCALAPPDATA%\<App>` **only when the app is not running** (check with `Get-Process` or `audit.ps1 -Action CheckApp`; otherwise ask the user to quit the app first). Skip Windows and system folders (`Microsoft`, `Packages`, `ConnectedDevicesPlatform`, `Comms`, `ElevatedDiagnostics`, `FontCache`), cloud folders (`OneDrive`), GPU driver folders (`NVIDIA`, `AMD`, `Intel`), and browser profiles.
@@ -64,7 +64,7 @@ It checks Registry Uninstall keys (`HKLM`, `WOW6432Node`, `HKCU`), Microsoft Sto
 
 ## 5. Ask before personal files
 
-`Downloads`, `Desktop`, `Documents`, `Pictures`, `Videos`, project folders (including `node_modules`, `target`, `bin`, `obj`), and personal documents of any kind: show a table `(item, size, note)` and ask which to delete. Delete only what the user explicitly names. Suggest candidates with a clear reason, such as `.exe`, `.msi`, or `.zip` installers already installed, or duplicate exports.
+`Downloads`, `Desktop`, `Documents`, `Pictures`, `Videos`, project folders (including `node_modules`, `target`, `bin`, `obj`), and personal documents of any kind: show a table `(item, size, note)` and ask which to delete. Delete only what the user explicitly names, using `-LiteralPath` and filtering out `ReparsePoint` entries (especially inside `node_modules`, which frequently contain NTFS junctions). Suggest candidates with a clear reason, such as `.exe`, `.msi`, or `.zip` installers already installed, or duplicate exports.
 
 Recycle Bin: show the Recycle Bin size and item count (from `audit.ps1 -Action Measure`), and empty it (`Clear-RecycleBin`) **only when the user explicitly says so**. Items in the Recycle Bin can still be restored.
 
@@ -82,7 +82,7 @@ Only byte-identical files with matching **SHA-256** hashes are duplicates. Files
 
 ## 6. Protected files (need Administrator PowerShell)
 
-First inspect exact paths read-only using `Get-Item -LiteralPath` and show them to the user. Write every path in full, in quotes, and with `-LiteralPath`. Never use a wildcard after an app or vendor name (`Microsoft*` also removes Office and system components). Never leave a placeholder empty (`C:\Program Files\*` removes every installed app).
+First inspect exact paths read-only using `Get-Item -LiteralPath ... -Force` (verifying the target is not a `ReparsePoint` before recursive removal) and show them to the user. Write every path in full, in quotes, and with `-LiteralPath`. Never use a wildcard after an app or vendor name (`Microsoft*` also removes Office and system components). Never leave a placeholder empty (`C:\Program Files\*` removes every installed app).
 
 The agent cannot approve a Windows UAC elevation prompt. Give the user exact commands in a `text` block and tell them to run them in **PowerShell (Run as Administrator)**:
 
@@ -94,15 +94,15 @@ Common elevated Windows cleanup commands (only suggest when measured large, and 
 
 - **Windows Update download cache** (pending updates will be re-downloaded when Windows Update runs again):
   ```text
-  Stop-Service -Name wuauserv -Force; Get-ChildItem -LiteralPath "C:\Windows\SoftwareDistribution\Download" -Force | Remove-Item -Recurse -Force; Start-Service -Name wuauserv
+  Stop-Service -Name wuauserv -Force; try { Get-ChildItem -LiteralPath "C:\Windows\SoftwareDistribution\Download" -Force -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Remove-Item -Recurse -Force } finally { Start-Service -Name wuauserv }
   ```
 - **Windows Component Store (`WinSxS`) cleanup** (removes superseded Windows update backups; installed updates can no longer be uninstalled afterwards):
   ```text
   dism /Online /Cleanup-Image /StartComponentCleanup
   ```
-- **System Temp (`C:\Windows\Temp`)** (skips locked files in use by services):
+- **System Temp (`C:\Windows\Temp`)** (skips locked files in use by services and avoids following NTFS junctions):
   ```text
-  Get-ChildItem -LiteralPath "C:\Windows\Temp" -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+  Get-ChildItem -LiteralPath "C:\Windows\Temp" -Force -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
   ```
 
 Warn clearly before any elevated app-folder removal that the app will stop working and must be reinstalled to use again. Re-check with `Test-Path -LiteralPath` and `Get-Process` afterwards.
