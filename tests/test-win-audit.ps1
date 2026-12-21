@@ -303,6 +303,16 @@ try {
 
         # Verify tiny.txt (100 bytes < 0.001 MB = 1048 bytes) was excluded
         Assert-True ([int]$obj.ScannedFiles -eq 4) "Expected 4 scanned files above threshold, got $($obj.ScannedFiles)"
+        Assert-True ($obj.FileCapReached -eq $false) "Expected FileCapReached false for 4 files under the default cap"
+    }
+
+    # 10b. Duplicates reports when -MaxFiles stops the scan early
+    Run-TestCase 'Duplicates sets FileCapReached when -MaxFiles is hit' {
+        $res = Invoke-Audit @('-Action', 'Duplicates', '-Path', $DupRoot, '-MinSizeMB', '0.001', '-MaxFiles', '2', '-Json')
+        Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
+        $obj = $res.StdOut | ConvertFrom-Json
+        Assert-True ([int]$obj.ScannedFiles -eq 2) "Expected 2 scanned files, got $($obj.ScannedFiles)"
+        Assert-True ($obj.FileCapReached -eq $true) "Expected FileCapReached true"
     }
 
     # 11. Duplicates on empty directory
@@ -336,6 +346,30 @@ try {
         Assert-True ($resSeries.ExitCode -eq 0) "Expected exit 0, got $($resSeries.ExitCode). StdErr: $($resSeries.StdErr)"
         $objSeries = $resSeries.StdOut | ConvertFrom-Json
         Assert-True (@($objSeries.SimilarNamePairs).Count -le 200) "Expected SimilarNamePairs to be capped <= 200, got $(@($objSeries.SimilarNamePairs).Count)"
+    }
+
+    # 14. The skill's delete rule: rmdir /s /q removes a folder without following a junction inside it
+    Run-TestCase 'rmdir /s /q removes a folder but keeps the target of a junction inside it' {
+        $DelRoot = Join-Path $TempRoot 'delete-fixture'
+        $DelTarget = Join-Path $DelRoot 'Target Keep'
+        $DelOuter = Join-Path $DelRoot 'Outer Cache'
+        [void][IO.Directory]::CreateDirectory($DelTarget)
+        [void][IO.Directory]::CreateDirectory($DelOuter)
+        $keepFile = Join-Path $DelTarget 'keep.bin'
+        [IO.File]::WriteAllBytes($keepFile, (New-Object byte[] 512))
+        [IO.File]::WriteAllBytes((Join-Path $DelOuter 'cache.bin'), (New-Object byte[] 512))
+        $innerLink = Join-Path $DelOuter 'LinkToTarget'
+
+        $mk = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'mklink', '/J', ('"' + $innerLink + '"'), ('"' + $DelTarget + '"')) -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $TempRoot 'mklink.out') -RedirectStandardError (Join-Path $TempRoot 'mklink.err')
+        if ($mk.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $innerLink)) {
+            Write-Output "INFO: Junction creation skipped by environment; delete-rule test not run"
+            return
+        }
+
+        $rd = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'rmdir', '/s', '/q', ('"' + $DelOuter + '"')) -NoNewWindow -Wait -PassThru
+        Assert-True ($rd.ExitCode -eq 0) "Expected rmdir exit 0, got $($rd.ExitCode)"
+        Assert-True (-not (Test-Path -LiteralPath $DelOuter)) "Expected Outer Cache to be removed"
+        Assert-True (Test-Path -LiteralPath $keepFile) "Expected the junction target file to survive rmdir /s /q"
     }
 }
 finally {

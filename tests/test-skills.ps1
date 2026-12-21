@@ -310,7 +310,12 @@ Run-Check 'skills/win-cleanup/SKILL.md contains all required Windows safety guar
         'huggingface',
         'ollama',
         'audit.ps1',
-        '-ExecutionPolicy Bypass'
+        '-ExecutionPolicy Bypass',
+        'rmdir /s /q',
+        'LinkType',
+        '.ssh',
+        '-DriveLetter',
+        'single** quotes'
     )
 }
 

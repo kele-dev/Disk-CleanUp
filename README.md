@@ -51,7 +51,7 @@ Example for Claude Code on Windows (PowerShell; swap `.claude\skills` for `.gemi
 ```powershell
 git clone https://github.com/kele-dev/Disk-CleanUp.git "$env:USERPROFILE\Disk-CleanUp"
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills" | Out-Null
-Remove-Item -LiteralPath "$env:USERPROFILE\.claude\skills\win-cleanup" -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath "$env:USERPROFILE\.claude\skills\win-cleanup") { cmd /c rmdir /s /q "$env:USERPROFILE\.claude\skills\win-cleanup" }
 Copy-Item -Recurse "$env:USERPROFILE\Disk-CleanUp\skills\win-cleanup" "$env:USERPROFILE\.claude\skills\win-cleanup"
 ```
 
@@ -106,12 +106,12 @@ Type `/mac-cleanup` (macOS), `/win-cleanup` (Windows), or `/linux-cleanup` (Linu
 
 ### Deleted without asking
 - **macOS:** installer caches, non-running app caches under `~/Library/Caches` (skipping `com.apple.*`, `CloudKit`, `com.apple.bird`), `~/Library/Logs`, package manager caches (npm, Homebrew, Gradle, non-model `~/.cache`), Xcode DerivedData/CoreSimulator/iOS DeviceSupport/unavailable simulators (guarded so missing Xcode never triggers install dialogs), and leftovers of apps confirmed `NOT_FOUND` (including subfolders like Setapp/JetBrains Toolbox and Spotlight-verified bundle IDs). Each item is measured first, checked with `ls -ld`, and deleted with its full path in quotes (`rm --` only for symlinks, never `sudo`).
-- **Windows:** non-locked files in `$env:TEMP` and `%LOCALAPPDATA%\CrashDumps`, non-running app cache subfolders (`Cache`, `Code Cache`, `GPUCache`, `DawnCache`) excluding Windows/cloud/driver/browser folders, package manager caches (`npm-cache`, `pnpm-cache`, `Yarn\Cache`, `pip\cache`, `uv\cache`, `NuGet\v3-cache`, `.gradle\caches`), and leftovers of apps confirmed `NOT_FOUND` across Registry Uninstall, Appx, Program Files, CLI, processes, and services.
+- **Windows:** non-locked files in `$env:TEMP` and `%LOCALAPPDATA%\CrashDumps`, non-running app cache subfolders (`Cache`, `Code Cache`, `GPUCache`, `DawnCache`) excluding Windows/cloud/driver/browser folders, package manager caches (`npm-cache`, `pnpm-cache`, `Yarn\Cache`, `pip\cache`, `uv\cache`, `NuGet\v3-cache`, `.gradle\caches`), and leftovers of apps confirmed `NOT_FOUND` across Registry Uninstall, Appx, Program Files (with vendor subfolders), Scoop, Chocolatey, winget, CLI, processes, and services. Folders are deleted with `rmdir /s /q`, which never follows junctions or symlinks.
 - **Linux & WSL:** caches under `~/.cache` of tools not running (`pip`, `pypoetry`, `yarn`, `go-build`, `thumbnails`, closed browser caches), `~/.npm/_cacache`, `~/.gradle/caches`, `~/.cargo/registry/cache`, and `pnpm store prune`, `go clean -cache`, `pip cache purge` where installed. Never deletes under `/` outside `$HOME`, `~/.config`, or `~/.local/share` without asking.
 
 ### Never deleted
 - **macOS:** `/private/var/vm`, `/private/var/folders`, browser profile data, iCloud Drive and other cloud drives (`~/Library/Mobile Documents`, `~/Library/CloudStorage`), Keychains/Mail/Messages/Photos libraries, AI coding agent files and caches (Claude, Codex, Antigravity, OpenCode, omp), and anything under `/System`.
-- **Windows:** `C:\Windows\System32`, `SysWOW64`, `WinSxS`, `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`, `System Volume Information`, browser profile data, AI coding agent folders, cloud sync folders (`OneDrive`, `Google Drive`, `Dropbox`, `iCloudDrive`), and raw WSL/Docker virtual disks (`*.vhdx`).
+- **Windows:** `C:\Windows\System32`, `SysWOW64`, `WinSxS`, `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`, `System Volume Information`, browser profile data, AI coding agent folders, cloud sync folders (`OneDrive`, `Google Drive`, `Dropbox`, `iCloudDrive`), raw WSL/Docker virtual disks (`*.vhdx`), keys and secrets (`.ssh`, `.gnupg`, cloud CLI credentials, password manager data), and mail stores.
 - **Linux & WSL:** system folders (`/proc`, `/sys`, `/dev`, `/run`, `/boot`, `/usr`, `/etc`, `/lib*`, `/bin`, `/sbin`, `/var/lib`), swap files (`/swapfile`, `/swap.img`), keys and secrets (`~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings`, `~/.password-store`, `~/.pki`), browser profiles, synced folders (Dropbox, Nextcloud, ownCloud, rclone, Insync), and AI coding agent files and caches.
 
 ### Asks first

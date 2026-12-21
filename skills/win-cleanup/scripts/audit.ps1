@@ -125,9 +125,49 @@ function Get-DirectorySizeSafe {
 }
 
 function Get-RecycleBinSummary {
+    # Primary source: the current user's own $Recycle.Bin\<SID> folder on each fixed drive.
+    # The Shell namespace below reports 0 bytes for deleted folders, so it is only a fallback.
     $bytes = [int64]0
     $count = 0
     $available = $false
+    $drives = New-Object 'System.Collections.Generic.List[string]'
+
+    $sid = $null
+    try {
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    } catch {
+        $sid = $null
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($sid)) {
+        foreach ($drv in [IO.DriveInfo]::GetDrives()) {
+            try {
+                if (-not $drv.IsReady -or $drv.DriveType -ne [IO.DriveType]::Fixed) { continue }
+                $binRoot = Join-Path $drv.RootDirectory.FullName '$Recycle.Bin'
+                $binPath = Join-Path $binRoot $sid
+                if (-not (Test-Path -LiteralPath $binPath)) { continue }
+                $available = $true
+                $sz = Get-DirectorySizeSafe -TargetPath $binPath
+                $driveCount = @(Get-ChildItem -LiteralPath $binPath -Force -Filter '$R*' -ErrorAction Stop).Count
+                $bytes += $sz.Bytes
+                $count += $driveCount
+                if ($driveCount -gt 0) {
+                    $drives.Add($drv.Name.Substring(0, 1).ToUpperInvariant())
+                }
+            } catch {
+                # Skip a drive whose Recycle Bin cannot be read
+            }
+        }
+    }
+
+    if ($available) {
+        return [PSCustomObject]@{
+            Available = $true
+            ItemCount = $count
+            Bytes     = $bytes
+            Drives    = $drives.ToArray()
+        }
+    }
 
     try {
         $shell = New-Object -ComObject Shell.Application
@@ -154,6 +194,7 @@ function Get-RecycleBinSummary {
         Available = $available
         ItemCount = $count
         Bytes     = $bytes
+        Drives    = $drives.ToArray()
     }
 }
 
@@ -263,9 +304,11 @@ function Invoke-MeasureAction {
         $appData = $env:APPDATA
         $programData = $env:ProgramData
 
+        $systemTemp = if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) { Join-Path $env:SystemRoot 'Temp' } else { 'C:\Windows\Temp' }
+
         $candidates = @(
             $env:TEMP,
-            'C:\Windows\Temp',
+            $systemTemp,
             $localAppData,
             $appData,
             $programData,
@@ -308,7 +351,7 @@ function Invoke-MeasureAction {
         $binSummary = Get-RecycleBinSummary
         if ($binSummary.Available) {
             $items.Add([PSCustomObject]@{
-                Path  = ("Recycle Bin ({0} items)" -f $binSummary.ItemCount)
+                Path  = ("Recycle Bin ({0} items; drives: {1})" -f $binSummary.ItemCount, $(if (@($binSummary.Drives).Count -gt 0) { @($binSummary.Drives) -join ', ' } else { 'unknown' }))
                 Bytes = $binSummary.Bytes
                 GiB   = Convert-ToGiB $binSummary.Bytes
                 GB    = Convert-ToDecimalGB $binSummary.Bytes
@@ -410,6 +453,9 @@ function Invoke-MeasureAction {
     if ($totalSkipped -gt 0) {
         Write-Output ("Note: {0} inaccessible entries or reparse points were skipped." -f $totalSkipped)
     }
+    if ($mode -eq 'Priority') {
+        Write-Output "Note: priority locations overlap (TEMP and package caches sit inside LOCALAPPDATA); do not add rows together."
+    }
 }
 
 function Invoke-CheckAppAction {
@@ -509,7 +555,8 @@ function Invoke-CheckAppAction {
         $warnings.Add("Could not query Appx packages: $($_.Exception.Message.Trim())")
     }
 
-    # 3. Standard Install Directories
+    # 3. Standard Install Directories, including one level of vendor subfolders
+    #    (for example Program Files\JetBrains\<App>). WindowsApps is covered by Appx above.
     $installDirs = @(
         $env:ProgramFiles,
         ${env:ProgramFiles(x86)},
@@ -522,11 +569,47 @@ function Invoke-CheckAppAction {
             foreach ($entry in $entries) {
                 if ($entry.Name -match $escapedName) {
                     $foundMatches.Add([PSCustomObject]@{ Source = 'InstallDir'; Detail = $entry.FullName })
+                    continue
+                }
+                if (-not $entry.PSIsContainer -or (Test-IsReparsePoint $entry) -or $entry.Name -eq 'WindowsApps') { continue }
+                try {
+                    foreach ($sub in @(Get-ChildItem -LiteralPath $entry.FullName -Directory -ErrorAction Stop)) {
+                        if ($sub.Name -match $escapedName) {
+                            $foundMatches.Add([PSCustomObject]@{ Source = 'InstallDir'; Detail = $sub.FullName })
+                        }
+                    }
+                } catch {
+                    # A single unreadable vendor folder does not hide the app from the other checks
                 }
             }
         } catch {
             $criticalFailures++
             $warnings.Add("Could not inspect install dir: $idir")
+        }
+    }
+
+    # 3b. Package manager install folders (Scoop, Chocolatey, winget). Missing folders are skipped.
+    $scoopUser = if (-not [string]::IsNullOrWhiteSpace($env:SCOOP)) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' }
+    $scoopGlobal = if (-not [string]::IsNullOrWhiteSpace($env:SCOOP_GLOBAL)) { $env:SCOOP_GLOBAL } elseif (-not [string]::IsNullOrWhiteSpace($env:ProgramData)) { Join-Path $env:ProgramData 'scoop' } else { $null }
+    $chocoRoot = if (-not [string]::IsNullOrWhiteSpace($env:ChocolateyInstall)) { $env:ChocolateyInstall } elseif (-not [string]::IsNullOrWhiteSpace($env:ProgramData)) { Join-Path $env:ProgramData 'chocolatey' } else { $null }
+    $pkgDirs = @(
+        (Join-Path $scoopUser 'apps'),
+        $(if ($null -ne $scoopGlobal) { Join-Path $scoopGlobal 'apps' } else { $null }),
+        $(if ($null -ne $chocoRoot) { Join-Path $chocoRoot 'lib' } else { $null }),
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'),
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links')
+    )
+    foreach ($pdir in $pkgDirs) {
+        if ([string]::IsNullOrWhiteSpace($pdir) -or -not (Test-Path -LiteralPath $pdir)) { continue }
+        try {
+            foreach ($entry in @(Get-ChildItem -LiteralPath $pdir -Force -ErrorAction Stop)) {
+                if ($entry.Name -match $escapedName) {
+                    $foundMatches.Add([PSCustomObject]@{ Source = 'PackageManager'; Detail = $entry.FullName })
+                }
+            }
+        } catch {
+            $criticalFailures++
+            $warnings.Add("Could not inspect package folder: $pdir")
         }
     }
 
@@ -786,10 +869,13 @@ function Invoke-DuplicatesAction {
         }
     }
 
+    $fileCapReached = ($collected.Count -ge $FileCap)
+
     $result = [PSCustomObject]@{
         RootPath              = $rootInfo.FullName
         MinSizeMB             = $MinMB
         ScannedFiles          = $collected.Count
+        FileCapReached        = $fileCapReached
         ExactGroups           = $sortedExact
         SimilarNamePairs      = $similarPairs.ToArray()
         SimilarPairsTruncated = $similarTruncated
@@ -801,6 +887,9 @@ function Invoke-DuplicatesAction {
     }
 
     Write-Output ("=== Duplicates: {0} (min {1} MB, scanned {2} files) ===" -f $result.RootPath, $MinMB, $result.ScannedFiles)
+    if ($fileCapReached) {
+        Write-Output ("Note: stopped at {0} files (-MaxFiles), so results may be incomplete. Narrow -Path or raise -MaxFiles." -f $FileCap)
+    }
     Write-Output ("Exact SHA-256 duplicate groups: {0}" -f $sortedExact.Count)
     foreach ($g in $sortedExact) {
         Write-Output ("  Hash {0} ({1}):" -f $g.Hash.Substring(0, 12), (Format-HumanSize $g.SizeBytes))
