@@ -36,7 +36,13 @@ json_escape() {
 }
 
 trim_whitespace() {
-  printf '%s' "$1" | awk '{ gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, ""); printf "%s", $0 }'
+  printf '%s' "$1" | awk '
+    { buf = (NR == 1 ? $0 : buf "\n" $0) }
+    END {
+      gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", buf)
+      printf "%s", buf
+    }
+  '
 }
 
 JSON_MODE=0
@@ -279,22 +285,25 @@ EOF
 $brew_hits
 EOF
       fi
+    else
+      warnings="${warnings}Could not query Homebrew packages via brew list"$'\n'
     fi
   fi
 
-  local proc_hits proc_rc
-  proc_hits="$(pgrep -il -- "$name" 2>/dev/null)"
-  proc_rc=$?
-  if [ "$proc_rc" -eq 0 ] && [ -n "$proc_hits" ]; then
-    found=1
-    while IFS= read -r line; do
-      [ -z "$line" ] && continue
-      matches="${matches}[Process] ${line}"$'\n'
-    done <<EOF
+  local ps_out proc_hits
+  if ps_out="$(ps -eo pid=,comm= 2>/dev/null)"; then
+    proc_hits="$(printf '%s\n' "$ps_out" | grep -iF -- "$name" || true)"
+    if [ -n "$proc_hits" ]; then
+      found=1
+      while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        matches="${matches}[Process] ${line}"$'\n'
+      done <<EOF
 $proc_hits
 EOF
-  elif [ "$proc_rc" -gt 1 ]; then
-    warnings="${warnings}Could not inspect running processes via pgrep"$'\n'
+    fi
+  else
+    warnings="${warnings}Could not inspect running processes via ps"$'\n'
   fi
 
   local verdict="NOT_FOUND"
