@@ -280,6 +280,16 @@ try {
         Assert-True ($resWild.ExitCode -eq 0) "Expected exit 0 for wildcard name"
         $objWild = $resWild.StdOut | ConvertFrom-Json
         Assert-True ($objWild.Verdict -eq 'AMBIGUOUS') "Expected AMBIGUOUS for 'App*', got $($objWild.Verdict)"
+
+        $resBracket = Invoke-Audit @('-Action', 'CheckApp', '-Name', 'App[1]', '-Json')
+        Assert-True ($resBracket.ExitCode -eq 0) "Expected exit 0 for bracket wildcard name"
+        $objBracket = $resBracket.StdOut | ConvertFrom-Json
+        Assert-True ($objBracket.Verdict -eq 'AMBIGUOUS') "Expected AMBIGUOUS for 'App[1]', got $($objBracket.Verdict)"
+
+        $resIdWild = Invoke-Audit @('-Action', 'CheckApp', '-Name', 'ValidApp', '-Id', 'com.test*', '-Json')
+        Assert-True ($resIdWild.ExitCode -eq 0) "Expected exit 0 for wildcard Id"
+        $objIdWild = $resIdWild.StdOut | ConvertFrom-Json
+        Assert-True ($objIdWild.Verdict -eq 'AMBIGUOUS') "Expected AMBIGUOUS for Id 'com.test*', got $($objIdWild.Verdict)"
     }
 
     # 10. Duplicates exact SHA-256 vs similar names vs threshold

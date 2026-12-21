@@ -424,8 +424,9 @@ function Invoke-CheckAppAction {
     $foundMatches = New-Object 'System.Collections.Generic.List[object]'
     $warnings = New-Object 'System.Collections.Generic.List[string]'
 
-    if ([string]::IsNullOrWhiteSpace($trimmedName) -or $trimmedName.Length -lt 3 -or $trimmedName -match '[\*\?]') {
-        $warnings.Add('App name is too short (< 3 chars), empty, or contains wildcard characters; cannot safely prove app is uninstalled.')
+    $invalidId = (-not [string]::IsNullOrWhiteSpace($trimmedId)) -and ($trimmedId -match '[\*\?\[\]]')
+    if ([string]::IsNullOrWhiteSpace($trimmedName) -or $trimmedName.Length -lt 3 -or $trimmedName -match '[\*\?\[\]]' -or $invalidId) {
+        $warnings.Add('App name is too short (< 3 chars), empty, or name/id contains wildcard characters; cannot safely prove app is uninstalled.')
         $earlyResult = [PSCustomObject]@{
             Name     = $trimmedName
             Id       = $trimmedId
@@ -455,6 +456,7 @@ function Invoke-CheckAppAction {
     )
     foreach ($regEntry in $regRoots) {
         $regRoot = $regEntry.Path
+        $unreadableSubkeys = 0
         try {
             $subKeys = @(Get-ChildItem -LiteralPath $regRoot -ErrorAction Stop)
             foreach ($sk in $subKeys) {
@@ -475,8 +477,12 @@ function Invoke-CheckAppAction {
                         $foundMatches.Add([PSCustomObject]@{ Source = 'RegistryUninstall'; Detail = $detail })
                     }
                 } catch {
-                    # Ignore single unreadable subkey
+                    $unreadableSubkeys++
                 }
+            }
+            if ($unreadableSubkeys -gt 0) {
+                $criticalFailures++
+                $warnings.Add("Could not read $unreadableSubkeys uninstall subkey(s) under $regRoot")
             }
         } catch [System.Management.Automation.ItemNotFoundException] {
             if (-not $regEntry.Optional) {
@@ -538,6 +544,7 @@ function Invoke-CheckAppAction {
             $foundMatches.Add([PSCustomObject]@{ Source = 'CLI'; Detail = $src })
         }
     } catch {
+        $criticalFailures++
         $warnings.Add("Could not check CLI PATH for $trimmedName")
     }
 
@@ -548,6 +555,7 @@ function Invoke-CheckAppAction {
             $foundMatches.Add([PSCustomObject]@{ Source = 'Process'; Detail = ("{0} (PID {1})" -f $p.ProcessName, $p.Id) })
         }
     } catch {
+        $criticalFailures++
         $warnings.Add("Could not query running processes")
     }
 
@@ -558,13 +566,14 @@ function Invoke-CheckAppAction {
             $foundMatches.Add([PSCustomObject]@{ Source = 'Service'; Detail = ("{0} ({1}, {2})" -f $s.Name, $s.DisplayName, $s.Status) })
         }
     } catch {
+        $criticalFailures++
         $warnings.Add("Could not query Windows services")
     }
 
     $verdict = 'NOT_FOUND'
     if ($foundMatches.Count -gt 0) {
         $verdict = 'INSTALLED'
-    } elseif ($criticalFailures -gt 0) {
+    } elseif ($criticalFailures -gt 0 -or $warnings.Count -gt 0) {
         $verdict = 'AMBIGUOUS'
     }
 
