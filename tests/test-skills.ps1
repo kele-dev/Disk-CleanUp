@@ -375,6 +375,9 @@ Run-Check 'skills/mac-cleanup/scripts/audit.sh is strictly read-only, LF, and Ba
     Assert-True ($raw -notmatch 'gsub\(/\\\\/, "\\\\\\\\"\)') "audit.sh must not use broken BWK awk gsub backslash escape"
     Assert-True ($raw -match 'Could not read') "audit.sh check-app must warn and fail closed (AMBIGUOUS) on unreadable install directories"
     Assert-True ($raw -match 'Invalid bundle_id') "audit.sh check-app must validate bundle_id before mdfind query"
+    Assert-True ($raw -match 'command -v --') "audit.sh must guard command -v operand with --"
+    Assert-True ($raw -match 'du -sh --') "audit.sh must guard du -sh operands with --"
+    Assert-True ($raw -match 'md5 -q --') "audit.sh must guard md5 -q operand with --"
     Assert-True ($raw -match 'similarNamePairs|Similar-name') "audit.sh duplicates must detect similar-name non-identical files"
     Assert-True ($raw -match '\^\[0-9\]\+\(\\\.\[0-9\]\+\)\?\$') "audit.sh duplicates must validate min_mb numerically"
 }

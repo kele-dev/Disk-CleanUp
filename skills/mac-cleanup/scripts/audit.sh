@@ -132,19 +132,22 @@ do_measure() {
   else
     mode="drilldown"
     label="$target"
+    case "$target" in
+      -*) target="./$target" ;;
+    esac
     if [ ! -e "$target" ]; then
-      printf 'ERROR: Path not found: %s\n' "$target" >&2
+      printf 'ERROR: Path not found: %s\n' "$label" >&2
       exit 1
     fi
     if [ -d "$target" ]; then
       output="$(
         find -H "$target" -mindepth 1 -maxdepth 1 -print0 2>/dev/null \
-          | xargs -0 du -sh 2>/dev/null \
+          | xargs -0 du -sh -- 2>/dev/null \
           | sort -rh \
           | head -n "$top"
       )"
     else
-      output="$(du -sh "$target" 2>/dev/null)"
+      output="$(du -sh -- "$target" 2>/dev/null)"
     fi
   fi
 
@@ -211,7 +214,7 @@ do_check_app() {
   local dir ls_out entry
   for dir in "/Applications" "/Applications/Utilities" "$HOME/Applications" "/System/Applications" "/System/Applications/Utilities"; do
     if [ -d "$dir" ]; then
-      if ls_out="$(ls "$dir" 2>/dev/null)"; then
+      if ls_out="$(ls -- "$dir" 2>/dev/null)"; then
         entry="$(printf '%s\n' "$ls_out" | grep -iF -- "$name" || true)"
         if [ -n "$entry" ]; then
           found=1
@@ -257,7 +260,7 @@ EOF
   fi
 
   local cli_path
-  cli_path="$(command -v "$name" 2>/dev/null || true)"
+  cli_path="$(command -v -- "$name" 2>/dev/null || true)"
   if [ -n "$cli_path" ]; then
     found=1
     matches="${matches}[CLI] ${cli_path}"$'\n'
@@ -358,6 +361,9 @@ do_duplicates() {
   fi
 
   local target="${ARGS[1]}"
+  case "$target" in
+    -*) target="./$target" ;;
+  esac
   local min_mb="1"
   if [ "${#ARGS[@]}" -ge 3 ]; then
     min_mb="${ARGS[2]}"
@@ -380,7 +386,7 @@ do_duplicates() {
   local all_files
   all_files="$(
     find -H "$target" -type f -print0 2>/dev/null \
-      | xargs -0 stat -f '%z	%Sm	%N' -t '%Y-%m-%d %H:%M' 2>/dev/null \
+      | xargs -0 stat -f '%z	%Sm	%N' -t '%Y-%m-%d %H:%M' -- 2>/dev/null \
       | awk -F '\t' -v minb="$min_bytes" '$1 + 0 >= minb + 0 { print }'
   )"
 
@@ -404,7 +410,7 @@ do_duplicates() {
   while IFS=$'\t' read -r fsize fdate fpath; do
     [ -z "$fpath" ] && continue
     local h
-    h="$(md5 -q "$fpath" 2>/dev/null || true)"
+    h="$(md5 -q -- "$fpath" 2>/dev/null || true)"
     [ -z "$h" ] && continue
     hashed="${hashed}${h}"$'\t'"${fsize}"$'\t'"${fdate}"$'\t'"${fpath}"$'\n'
   done <<EOF
@@ -519,7 +525,11 @@ EOF
       fi
       local pages=""
       if command -v mdls >/dev/null 2>&1; then
-        pages="$(mdls -raw -name kMDItemNumberOfPages "$fpath" 2>/dev/null || true)"
+        local mdls_path="$fpath"
+        case "$mdls_path" in
+          -*) mdls_path="./$mdls_path" ;;
+        esac
+        pages="$(mdls -raw -name kMDItemNumberOfPages -- "$mdls_path" 2>/dev/null || true)"
         if [ "$pages" = "(null)" ] || [ -z "$pages" ]; then
           pages=""
         else
