@@ -65,6 +65,12 @@ function Test-IsReparsePoint {
     return (($Entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)
 }
 
+function Test-IsSkippedFile {
+    param([IO.FileSystemInfo]$Entry)
+    # ReparsePoint (0x400) | Offline (0x1000) | RecallOnOpen (0x40000) | RecallOnDataAccess (0x400000)
+    return (([int]$Entry.Attributes -band 0x441400) -ne 0)
+}
+
 function Get-DirectorySizeSafe {
     param([string]$TargetPath)
 
@@ -82,6 +88,9 @@ function Get-DirectorySizeSafe {
     }
 
     if (-not $rootInfo.PSIsContainer) {
+        if (Test-IsSkippedFile $rootInfo) {
+            return [PSCustomObject]@{ Bytes = [int64]0; SkippedCount = 1; Exists = $true }
+        }
         return [PSCustomObject]@{ Bytes = [int64]$rootInfo.Length; SkippedCount = 0; Exists = $true }
     }
 
@@ -97,6 +106,10 @@ function Get-DirectorySizeSafe {
         try {
             $files = $current.GetFiles()
             foreach ($f in $files) {
+                if (Test-IsSkippedFile $f) {
+                    $skipped++
+                    continue
+                }
                 $totalBytes += $f.Length
             }
         } catch {
@@ -335,13 +348,24 @@ function Invoke-MeasureAction {
 
         $rootLabel = $resolved.FullName
         if (-not $resolved.PSIsContainer) {
-            $items.Add([PSCustomObject]@{
-                Path  = $resolved.FullName
-                Bytes = [int64]$resolved.Length
-                GiB   = Convert-ToGiB $resolved.Length
-                GB    = Convert-ToDecimalGB $resolved.Length
-                Type  = 'File'
-            })
+            if (Test-IsSkippedFile $resolved) {
+                $totalSkipped++
+                $items.Add([PSCustomObject]@{
+                    Path  = $resolved.FullName
+                    Bytes = [int64]0
+                    GiB   = 0.0
+                    GB    = 0.0
+                    Type  = 'CloudOrReparse'
+                })
+            } else {
+                $items.Add([PSCustomObject]@{
+                    Path  = $resolved.FullName
+                    Bytes = [int64]$resolved.Length
+                    GiB   = Convert-ToGiB $resolved.Length
+                    GB    = Convert-ToDecimalGB $resolved.Length
+                    Type  = 'File'
+                })
+            }
         } else {
             $children = @()
             try {
@@ -373,13 +397,24 @@ function Invoke-MeasureAction {
                         })
                     }
                 } else {
-                    $items.Add([PSCustomObject]@{
-                        Path  = $child.FullName
-                        Bytes = [int64]$child.Length
-                        GiB   = Convert-ToGiB $child.Length
-                        GB    = Convert-ToDecimalGB $child.Length
-                        Type  = 'File'
-                    })
+                    if (Test-IsSkippedFile $child) {
+                        $totalSkipped++
+                        $items.Add([PSCustomObject]@{
+                            Path  = $child.FullName
+                            Bytes = [int64]0
+                            GiB   = 0.0
+                            GB    = 0.0
+                            Type  = 'CloudOrReparse'
+                        })
+                    } else {
+                        $items.Add([PSCustomObject]@{
+                            Path  = $child.FullName
+                            Bytes = [int64]$child.Length
+                            GiB   = Convert-ToGiB $child.Length
+                            GB    = Convert-ToDecimalGB $child.Length
+                            Type  = 'File'
+                        })
+                    }
                 }
             }
         }
@@ -659,6 +694,9 @@ function Invoke-DuplicatesAction {
         $current = $stack.Pop()
         try {
             foreach ($f in $current.GetFiles()) {
+                if (Test-IsSkippedFile $f) {
+                    continue
+                }
                 if ($f.Length -ge $minBytes) {
                     $collected.Add($f)
                     if ($collected.Count -ge $FileCap) { break }

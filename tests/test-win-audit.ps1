@@ -347,6 +347,39 @@ try {
         $objSeries = $resSeries.StdOut | ConvertFrom-Json
         Assert-True (@($objSeries.SimilarNamePairs).Count -le 200) "Expected SimilarNamePairs to be capped <= 200, got $(@($objSeries.SimilarNamePairs).Count)"
     }
+
+    # 14. Measure and Duplicates skip Offline / cloud-only files without hashing or counting local bytes
+    Run-TestCase 'Measure and Duplicates skip Offline cloud-only files' {
+        $CloudDir = Join-Path $TempRoot 'cloud-fixture'
+        [void][IO.Directory]::CreateDirectory($CloudDir)
+        $localFile = Join-Path $CloudDir 'local.bin'
+        $offlineFile = Join-Path $CloudDir 'cloud-only.bin'
+        $payload = New-Object byte[] 2048
+        for ($i = 0; $i -lt $payload.Length; $i++) { $payload[$i] = [byte](($i * 11 + 3) % 251) }
+        [IO.File]::WriteAllBytes($localFile, $payload)
+        [IO.File]::WriteAllBytes($offlineFile, $payload)
+        try {
+            $fi = New-Object IO.FileInfo $offlineFile
+            $fi.Attributes = $fi.Attributes -bor [IO.FileAttributes]::Offline
+
+            $resM = Invoke-Audit @('-Action', 'Measure', '-Path', $CloudDir, '-Json')
+            Assert-True ($resM.ExitCode -eq 0) "Expected Measure exit 0, got $($resM.ExitCode). StdErr: $($resM.StdErr)"
+            $objM = $resM.StdOut | ConvertFrom-Json
+            Assert-True ([int]$objM.SkippedCount -ge 1) "Expected SkippedCount >= 1 for Offline file, got $($objM.SkippedCount)"
+            $cloudEntry = @($objM.Items | Where-Object { $_.Path.EndsWith('cloud-only.bin') })
+            Assert-True ($cloudEntry.Count -eq 1 -and [int64]$cloudEntry[0].Bytes -eq 0) "Expected cloud-only.bin bytes to be 0"
+
+            $resD = Invoke-Audit @('-Action', 'Duplicates', '-Path', $CloudDir, '-MinSizeMB', '0.001', '-Json')
+            Assert-True ($resD.ExitCode -eq 0) "Expected Duplicates exit 0, got $($resD.ExitCode). StdErr: $($resD.StdErr)"
+            $objD = $resD.StdOut | ConvertFrom-Json
+            Assert-True ([int]$objD.ScannedFiles -eq 1) "Expected ScannedFiles 1 (Offline file skipped), got $($objD.ScannedFiles)"
+            Assert-True (@($objD.ExactGroups).Count -eq 0) "Expected 0 ExactGroups when duplicate is Offline"
+        } finally {
+            if (Test-Path -LiteralPath $offlineFile) {
+                try { [IO.File]::SetAttributes($offlineFile, [IO.FileAttributes]::Normal) } catch { }
+            }
+        }
+    }
 }
 finally {
     if ($null -ne $JunctionPath -and (Test-Path -LiteralPath $JunctionPath)) {
