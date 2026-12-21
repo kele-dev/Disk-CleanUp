@@ -77,7 +77,13 @@ function Get-DirectorySizeSafe {
     $totalBytes = [int64]0
     $skipped = 0
 
-    if (-not (Test-Path -LiteralPath $TargetPath)) {
+    $exists = $false
+    try {
+        $exists = Test-Path -LiteralPath $TargetPath -ErrorAction Stop
+    } catch {
+        return [PSCustomObject]@{ Bytes = [int64]0; SkippedCount = 1; Exists = $true }
+    }
+    if (-not $exists) {
         return [PSCustomObject]@{ Bytes = [int64]0; SkippedCount = 0; Exists = $false }
     }
 
@@ -305,7 +311,14 @@ function Invoke-MeasureAction {
             if ($seen.ContainsKey($key)) { continue }
             $seen[$key] = $true
 
-            if (Test-Path -LiteralPath $cand) {
+            $candExists = $false
+            try {
+                $candExists = Test-Path -LiteralPath $cand -ErrorAction Stop
+            } catch {
+                $totalSkipped++
+                continue
+            }
+            if ($candExists) {
                 $sz = Get-DirectorySizeSafe -TargetPath $cand
                 $totalSkipped += $sz.SkippedCount
                 $items.Add([PSCustomObject]@{
@@ -557,7 +570,16 @@ function Invoke-CheckAppAction {
         (Join-Path $env:LOCALAPPDATA 'Programs')
     )
     foreach ($idir in $installDirs) {
-        if ([string]::IsNullOrWhiteSpace($idir) -or -not (Test-Path -LiteralPath $idir)) { continue }
+        if ([string]::IsNullOrWhiteSpace($idir)) { continue }
+        $idirExists = $false
+        try {
+            $idirExists = Test-Path -LiteralPath $idir -ErrorAction Stop
+        } catch {
+            $criticalFailures++
+            $warnings.Add("Could not inspect install dir: $idir")
+            continue
+        }
+        if (-not $idirExists) { continue }
         try {
             $entries = @(Get-ChildItem -LiteralPath $idir -ErrorAction Stop)
             foreach ($entry in $entries) {

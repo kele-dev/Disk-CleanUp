@@ -380,6 +380,52 @@ try {
             }
         }
     }
+
+    # 15. Measure handles restricted/ACL-denied subfolder cleanly without unhandled UnauthorizedAccessException
+    Run-TestCase 'Measure skips ACL-denied subfolder without unhandled exception' {
+        $AclParent = Join-Path $TempRoot 'acl-fixture'
+        $AclDenied = Join-Path $AclParent 'denied-sub'
+        [void][IO.Directory]::CreateDirectory($AclDenied)
+        [IO.File]::WriteAllBytes((Join-Path $AclParent 'ok.bin'), (New-Object byte[] 1024))
+        [IO.File]::WriteAllBytes((Join-Path $AclDenied 'secret.bin'), (New-Object byte[] 2048))
+
+        $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $denyRule = New-Object Security.AccessControl.FileSystemAccessRule(
+            $currentUser,
+            [Security.AccessControl.FileSystemRights]::ReadAndExecute,
+            ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit),
+            [Security.AccessControl.PropagationFlags]::None,
+            [Security.AccessControl.AccessControlType]::Deny
+        )
+        $origAcl = Get-Acl -LiteralPath $AclDenied
+        $denyApplied = $false
+        try {
+            $newAcl = Get-Acl -LiteralPath $AclDenied
+            $newAcl.AddAccessRule($denyRule)
+            Set-Acl -LiteralPath $AclDenied -AclObject $newAcl
+            $denyApplied = $true
+
+            $resAcl = Invoke-Audit @('-Action', 'Measure', '-Path', $AclParent, '-Json')
+            Assert-True ($resAcl.ExitCode -eq 0) "Expected exit 0 on ACL-denied subfolder, got $($resAcl.ExitCode). StdErr: $($resAcl.StdErr)"
+            $combinedAcl = $resAcl.StdOut + "`n" + $resAcl.StdErr
+            Assert-True ($combinedAcl -notmatch 'At line:') "Expected no raw stack trace, got: $combinedAcl"
+            $objAcl = $resAcl.StdOut | ConvertFrom-Json
+            Assert-True ([int]$objAcl.SkippedCount -ge 1) "Expected SkippedCount >= 1 for ACL-denied subfolder, got $($objAcl.SkippedCount)"
+        } finally {
+            if ($denyApplied) {
+                try {
+                    Set-Acl -LiteralPath $AclDenied -AclObject $origAcl
+                } catch {
+                    # Ensure explicit deny rule is stripped even if Set-Acl with full descriptor fails
+                    try {
+                        $restoreAcl = [IO.Directory]::GetAccessControl($AclDenied)
+                        [void]$restoreAcl.RemoveAccessRuleSpecific($denyRule)
+                        [IO.Directory]::SetAccessControl($AclDenied, $restoreAcl)
+                    } catch { }
+                }
+            }
+        }
+    }
 }
 finally {
     if ($null -ne $JunctionPath -and (Test-Path -LiteralPath $JunctionPath)) {
