@@ -229,24 +229,31 @@ EOF
   done
 
   if [ -n "$bundle_id" ]; then
-    if command -v mdfind >/dev/null 2>&1; then
-      local md_out
-      if md_out="$(mdfind "kMDItemCFBundleIdentifier == '${bundle_id}'" 2>/dev/null)"; then
-        if [ -n "$md_out" ]; then
-          found=1
-          while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            matches="${matches}[mdfind] ${line}"$'\n'
-          done <<EOF
+    case "$bundle_id" in
+      *[!A-Za-z0-9._-]*)
+        warnings="${warnings}Invalid bundle_id characters; skipped mdfind for ${bundle_id}"$'\n'
+        ;;
+      *)
+        if command -v mdfind >/dev/null 2>&1; then
+          local md_out
+          if md_out="$(mdfind "kMDItemCFBundleIdentifier == '${bundle_id}'" 2>/dev/null)"; then
+            if [ -n "$md_out" ]; then
+              found=1
+              while IFS= read -r line; do
+                [ -z "$line" ] && continue
+                matches="${matches}[mdfind] ${line}"$'\n'
+              done <<EOF
 $md_out
 EOF
+            fi
+          else
+            warnings="${warnings}mdfind query failed for ${bundle_id}"$'\n'
+          fi
+        else
+          warnings="${warnings}mdfind unavailable"$'\n'
         fi
-      else
-        warnings="${warnings}mdfind query failed for ${bundle_id}"$'\n'
-      fi
-    else
-      warnings="${warnings}mdfind unavailable"$'\n'
-    fi
+        ;;
+    esac
   fi
 
   local cli_path
