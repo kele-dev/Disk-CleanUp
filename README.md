@@ -135,13 +135,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-skills.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-win-audit.ps1
 ```
 
-On macOS / Linux (Bash syntax check for `audit.sh`):
+On macOS / Linux (Bash syntax check for `audit.sh`, then the runtime test suite):
 
 ```bash
 bash -n skills/mac-cleanup/scripts/audit.sh
+/bin/bash tests/test-mac-audit.sh
 ```
 
 `test-skills.ps1` validates YAML frontmatter, safety-guard regression checks across `mac-cleanup`, `win-cleanup`, and `linux-cleanup`, static read-only enforcement on both `audit.ps1` and `audit.sh`, PowerShell AST syntax, and `bash -n` syntax when a runnable Bash interpreter is available. `test-win-audit.ps1` exercises all four `audit.ps1` actions (`Baseline`, `Measure`, `CheckApp`, `Duplicates`) on isolated temporary fixtures.
+
+`test-mac-audit.sh` runs `audit.sh` actions on isolated temporary fixtures and checks their output.
+
+GitHub Actions runs all checks on pull requests and pushes to `main`.
 
 ## Requirements
 
