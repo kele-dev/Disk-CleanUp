@@ -105,7 +105,7 @@ Trash: show the size of `~/.Trash` and its largest items, and empty it only when
 
 Docker: when `docker info` succeeds, show `docker system df` and ask before `docker system prune`; it removes stopped containers, dangling images and build cache. Never delete `Docker.raw` directly.
 
-Duplicates: run `bash "<skill-dir>/scripts/audit.sh" duplicates "$HOME/Downloads" 1`, or compare only files of equal size (group them with `stat -f '%z %N'`) and hash those with `md5 -q`; only byte-identical files are duplicates. Files with similar names but different hashes are versions or other people's documents: list them with size, page count (`mdls -raw -name kMDItemNumberOfPages`) and date, and let the user choose. Never pick for them.
+Duplicates: run `bash "<skill-dir>/scripts/audit.sh" duplicates "$HOME/Downloads" 1`, or compare only files of equal size (group them with `stat -f '%z %N'`) and hash those with `md5 -q`; only byte-identical files are duplicates. Files with similar names but different hashes are versions or other people's documents: list them with size, page count (`mdls -raw -name kMDItemNumberOfPages`) and date, and let the user choose. Never pick for them. A `Note:` line in the output means the result is incomplete and must be passed on to the user.
 
 ## 6. Files in /Applications or /Library (need sudo)
 

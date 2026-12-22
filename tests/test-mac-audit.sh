@@ -58,6 +58,15 @@ json_valid() { # name output
   fi
 }
 
+# plutil cannot read JSON null, so duplicates output with a null page count is checked with null read as 0.
+json_plist() { # output -> same JSON with null replaced by 0
+  printf '%s\n' "$1" | sed 's/:null\([,}]\)/:0\1/g'
+}
+
+json_valid_nulls() { # name output
+  json_valid "$1" "$(json_plist "$2")"
+}
+
 ca_verdict() { # name expected json
   local v
   if ! printf '%s\n' "$3" | plutil -convert xml1 -o /dev/null - >/dev/null 2>&1; then
@@ -105,6 +114,10 @@ STUB
 cat > "$STUB_DIR/ps" <<'STUB'
 #!/bin/sh
 printf '%s\n' "${STUB_PS_OUT:-1 /sbin/launchd}"
+STUB
+cat > "$STUB_DIR/mdls" <<'STUB'
+#!/bin/sh
+printf '%s\n' 7
 STUB
 chmod 755 "$STUB_DIR"/*
 
@@ -300,6 +313,85 @@ dup_dash="$(cd "$REL" && run_audit duplicates -dash)"
 expect_contains "duplicates relative -dash folder works" "=== Duplicates: ./-dash" "$dup_dash"
 (cd "$REL" && run_audit duplicates -dash) >/dev/null 2>&1
 expect_eq "duplicates relative -dash exits 0" 0 "$?"
+
+dup_01="$(run_audit duplicates "$DUP" 01 --json)"
+json_valid_nulls "duplicates min_mb 01 JSON valid" "$dup_01"
+expect_eq "duplicates min_mb 01 normalized to 1" 1 "$(json_plist "$dup_01" | plutil -extract minSizeMB raw -o - - 2>/dev/null)"
+
+DOD="$FIX_HOME/dupodd"
+mkdir -p "$DOD"
+head -c 1100000 /dev/zero | tr '\0' 'H' > "$DOD/odd"$'\n'"name.bin"
+head -c 1100000 /dev/zero | tr '\0' 'H' > "$DOD/odd"$'\t'"name.bin"
+head -c 1100000 /dev/zero | tr '\0' 'M' > "$DOD/normal.bin"
+cp "$DOD/normal.bin" "$DOD/normal copy.bin"
+dod_json="$(run_audit duplicates "$DOD" 1 --json)"
+json_valid "duplicates odd names JSON valid" "$dod_json"
+expect_eq "duplicates odd names skippedNames 2" 2 "$(printf '%s\n' "$dod_json" | plutil -extract skippedNames raw -o - - 2>/dev/null)"
+expect_not_contains "duplicates odd names not listed" "name.bin" "$dod_json"
+expect_contains "duplicates normal pair found beside odd names" "normal copy.bin" "$dod_json"
+
+DCAP="$FIX_HOME/dupcap"
+mkdir -p "$DCAP"
+head -c 3000000 /dev/zero | tr '\0' 'I' > "$DCAP/rep.txt"
+head -c 2000000 /dev/zero | tr '\0' 'J' > "$DCAP/rep copy.txt"
+head -c 1100000 /dev/zero | tr '\0' 'K' > "$DCAP/rep (2).txt"
+cap_json="$(run_audit duplicates "$DCAP" 1 2 --json)"
+json_valid_nulls "duplicates max_files 2 JSON valid" "$cap_json"
+expect_eq "duplicates max_files 2 sets fileCapReached" true "$(json_plist "$cap_json" | plutil -extract fileCapReached raw -o - - 2>/dev/null)"
+expect_eq "duplicates max_files 2 scans two files" 2 "$(json_plist "$cap_json" | plutil -extract scannedFiles raw -o - - 2>/dev/null)"
+expect_contains "duplicates max_files 2 keeps second largest file" "rep copy.txt" "$cap_json"
+expect_not_contains "duplicates max_files 2 drops smallest file" "rep (2).txt" "$cap_json"
+cap_default="$(run_audit duplicates "$DCAP" 1 --json)"
+expect_eq "duplicates default run fileCapReached false" false "$(json_plist "$cap_default" | plutil -extract fileCapReached raw -o - - 2>/dev/null)"
+run_audit duplicates "$DCAP" 1 0 >/dev/null 2>&1
+expect_eq "duplicates max_files 0 exits 1" 1 "$?"
+run_audit duplicates "$DCAP" 1 abc >/dev/null 2>&1
+expect_eq "duplicates max_files abc exits 1" 1 "$?"
+
+DORD="$FIX_HOME/duporder"
+mkdir -p "$DORD"
+head -c 1100000 /dev/zero | tr '\0' 'P' > "$DORD/small_a.bin"
+cp "$DORD/small_a.bin" "$DORD/small_b.bin"
+head -c 3000000 /dev/zero | tr '\0' 'Q' > "$DORD/big_a.bin"
+cp "$DORD/big_a.bin" "$DORD/big_b.bin"
+ord_text="$(run_audit duplicates "$DORD" 1)"
+first_hash_line="$(printf '%s\n' "$ord_text" | grep '^  Hash ' | sed -n 1p)"
+expect_contains "duplicates larger group printed first" "(3000000 bytes)" "$first_hash_line"
+
+DTR="$FIX_HOME/duptrunc"
+mkdir -p "$DTR"
+i=1
+while [ "$i" -le 30 ]; do
+  { head -c 1100000 /dev/zero | tr '\0' 'X'; printf '%s' "$i"; } > "$DTR/Zqx doc ($i).txt"
+  i=$((i + 1))
+done
+tr_json="$(run_audit duplicates "$DTR" 1 --json)"
+json_valid_nulls "duplicates truncated JSON valid" "$tr_json"
+expect_eq "duplicates 30 same-stem files set similarPairsTruncated" true "$(json_plist "$tr_json" | plutil -extract similarPairsTruncated raw -o - - 2>/dev/null)"
+tr_text="$(run_audit duplicates "$DTR" 1)"
+expect_contains "duplicates truncated text prints Note" "Note: similar-name pair list truncated" "$tr_text"
+
+cap_text="$(run_audit duplicates "$DCAP" 1 2)"
+expect_contains "duplicates cap text prints Note" "Note: file cap reached" "$cap_text"
+odd_text="$(run_audit duplicates "$DOD" 1)"
+expect_contains "duplicates skipped names text prints Note" "Note: 2 file(s) skipped" "$odd_text"
+expect_not_contains "duplicates clean folder prints no Note" "Note:" "$dup_text"
+
+DPDF="$FIX_HOME/dupdoc"
+mkdir -p "$DPDF"
+head -c 1100000 /dev/zero | tr '\0' 'R' > "$DPDF/Zqx paper.pdf"
+head -c 1100000 /dev/zero | tr '\0' 'S' > "$DPDF/Zqx paper copy.pdf"
+pdf_json="$(env HOME="$FIX_HOME" PATH="$STUB_DIR:$PATH" /bin/bash "$AUDIT" duplicates "$DPDF" 1 --json)"
+json_valid "duplicates pdf pair JSON valid with stub mdls" "$pdf_json"
+expect_eq "duplicates pagesA 7 for pdf pair" 7 "$(printf '%s\n' "$pdf_json" | plutil -extract similarNamePairs.0.pagesA raw -o - - 2>/dev/null)"
+
+DBIN="$FIX_HOME/dupbin"
+mkdir -p "$DBIN"
+head -c 1100000 /dev/zero | tr '\0' 'T' > "$DBIN/Zqx data.bin"
+head -c 1100000 /dev/zero | tr '\0' 'U' > "$DBIN/Zqx data copy.bin"
+bin_json="$(env HOME="$FIX_HOME" PATH="$STUB_DIR:$PATH" /bin/bash "$AUDIT" duplicates "$DBIN" 1 --json)"
+json_valid_nulls "duplicates bin pair JSON valid with stub mdls" "$bin_json"
+expect_contains "duplicates pagesB null for bin pair" '"pagesB":null' "$bin_json"
 
 # usage
 run_audit >/dev/null 2>&1
