@@ -393,6 +393,80 @@ bin_json="$(env HOME="$FIX_HOME" PATH="$STUB_DIR:$PATH" /bin/bash "$AUDIT" dupli
 json_valid_nulls "duplicates bin pair JSON valid with stub mdls" "$bin_json"
 expect_contains "duplicates pagesB null for bin pair" '"pagesB":null' "$bin_json"
 
+# skipped counts: unreadable folders (chmod 000 is restored right after each case)
+expect_at_least() { # name minimum actual
+  if [ "$3" -ge "$2" ] 2>/dev/null; then pass "$1"; else fail "$1" "expected at least [$2] got [$3]"; fi
+}
+
+prio_json="$(run_audit measure --json)"
+json_valid "measure priority JSON valid" "$prio_json"
+expect_eq "measure priority mode skippedCount 0" 0 "$(printf '%s\n' "$prio_json" | plutil -extract skippedCount raw -o - - 2>/dev/null)"
+expect_not_contains "measure priority mode prints no Note" "Note:" "$priority_text"
+
+meas_clean_json="$(run_audit measure "$MEAS" 15 --json)"
+expect_eq "measure clean folder skippedCount 0" 0 "$(printf '%s\n' "$meas_clean_json" | plutil -extract skippedCount raw -o - - 2>/dev/null)"
+expect_not_contains "measure clean folder prints no Note" "Note:" "$(run_audit measure "$MEAS" 15)"
+expect_eq "duplicates clean folder skippedCount 0" 0 "$(json_plist "$dup_01" | plutil -extract skippedCount raw -o - - 2>/dev/null)"
+
+UNR="$FIX_HOME/unreadable"
+mkdir -p "$UNR/open" "$UNR/locked"
+head -c 1100000 /dev/zero | tr '\0' 'V' > "$UNR/open/same1.bin"
+cp "$UNR/open/same1.bin" "$UNR/open/same2.bin"
+head -c 1100000 /dev/zero | tr '\0' 'W' > "$UNR/locked/hidden.bin"
+
+UT="$FIX_HOME/unreadable-target"
+mkdir -p "$UT"
+head -c 100000 /dev/zero > "$UT/inside.bin"
+
+if [ "$(id -u)" -eq 0 ]; then
+  skip "measure unreadable subfolder" "running as root, chmod 000 does not block reads"
+  skip "measure unreadable target folder" "running as root, chmod 000 does not block reads"
+  skip "duplicates unreadable subfolder" "running as root, chmod 000 does not block reads"
+else
+  chmod 000 "$UNR/locked"
+  unr_meas_json="$(run_audit measure "$UNR" 15 --json)"
+  unr_meas_text="$(run_audit measure "$UNR" 15)"
+  chmod 755 "$UNR/locked"
+  json_valid "measure unreadable subfolder JSON valid" "$unr_meas_json"
+  expect_at_least "measure unreadable subfolder skippedCount 1 or more" 1 "$(printf '%s\n' "$unr_meas_json" | plutil -extract skippedCount raw -o - - 2>/dev/null)"
+  expect_contains "measure unreadable subfolder still lists readable item" "$UNR/open" "$unr_meas_text"
+  expect_contains "measure unreadable subfolder prints Note" "items could not be read" "$unr_meas_text"
+  expect_not_contains "measure unreadable subfolder lists no du error line" "du: " "$unr_meas_text"
+  expect_not_contains "measure unreadable subfolder JSON has no du error item" '"path":"du:' "$unr_meas_json"
+
+  chmod 000 "$UT"
+  ut_json="$(run_audit measure "$UT" 15 --json)"
+  chmod 755 "$UT"
+  json_valid "measure unreadable target JSON valid" "$ut_json"
+  expect_at_least "measure unreadable target skippedCount 1 or more" 1 "$(printf '%s\n' "$ut_json" | plutil -extract skippedCount raw -o - - 2>/dev/null)"
+
+  chmod 000 "$UNR/locked"
+  unr_dup_json="$(run_audit duplicates "$UNR" 1 --json)"
+  unr_dup_text="$(run_audit duplicates "$UNR" 1)"
+  chmod 755 "$UNR/locked"
+  json_valid_nulls "duplicates unreadable subfolder JSON valid" "$unr_dup_json"
+  expect_at_least "duplicates unreadable subfolder skippedCount 1 or more" 1 "$(json_plist "$unr_dup_json" | plutil -extract skippedCount raw -o - - 2>/dev/null)"
+  expect_contains "duplicates unreadable subfolder still lists readable match" "$UNR/open/same2.bin" "$unr_dup_text"
+  expect_contains "duplicates unreadable subfolder prints Note" "items could not be read" "$unr_dup_text"
+fi
+
+# privacy-blocked folder: find fails with "Operation not permitted" although [ -r ] passes (stubbed find, runs as root too)
+BLK_STUBS="$TMP_ROOT/blocked-stubs"
+PRV="$FIX_HOME/privacy"
+mkdir -p "$BLK_STUBS" "$PRV"
+head -c 100000 /dev/zero > "$PRV/inside.bin"
+cat > "$BLK_STUBS/find" <<'STUB'
+#!/bin/bash
+echo "find: blocked: Operation not permitted" >&2
+exit 1
+STUB
+chmod 755 "$BLK_STUBS/find"
+prv_json="$(env HOME="$FIX_HOME" PATH="$BLK_STUBS:$PATH" /bin/bash "$AUDIT" measure "$PRV" 5 --json)"
+prv_text="$(env HOME="$FIX_HOME" PATH="$BLK_STUBS:$PATH" /bin/bash "$AUDIT" measure "$PRV" 5)"
+json_valid "measure privacy-blocked folder JSON valid" "$prv_json"
+expect_eq "measure privacy-blocked folder skippedCount 1" 1 "$(printf '%s\n' "$prv_json" | plutil -extract skippedCount raw -o - - 2>/dev/null)"
+expect_contains "measure privacy-blocked folder prints Note" "items could not be read" "$prv_text"
+
 # usage
 run_audit >/dev/null 2>&1
 expect_eq "no arguments exits 1" 1 "$?"

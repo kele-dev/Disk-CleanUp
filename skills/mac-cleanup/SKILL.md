@@ -51,7 +51,7 @@ wc -l <"$T/mac-cleanup-du.err"
 ls /Applications /Applications/Utilities ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons /Library/PrivilegedHelperTools | grep -i <vendor>
 ```
 
-Large scans can take minutes: give them a long timeout (for example `timeout: 300000` in Claude Code). If the error count is above 0, macOS privacy blocked some folders and their sizes are too low: say so, and mention that giving the terminal app Full Disk Access (System Settings > Privacy & Security) gives full numbers. To go deeper into one folder manually, run `du -xh -d 1 "<folder>" | sort -rh | head -15`.
+Large scans can take minutes: give them a long timeout (for example `timeout: 300000` in Claude Code). If the error count is above 0, or `measure` and `duplicates` print a `Note:` line about items that could not be read (`skippedCount` above 0 in JSON), macOS privacy blocked some folders and their sizes or matches are too low: say so, and mention that giving the terminal app Full Disk Access (System Settings > Privacy & Security) gives full numbers. To go deeper into one folder manually, run `du -xh -d 1 "<folder>" | sort -rh | head -15`.
 
 ## 3. Delete safe items without asking
 

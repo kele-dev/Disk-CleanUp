@@ -110,11 +110,13 @@ do_measure() {
   fi
 
   local output=""
+  local raw=""
+  local list_errors=0
   local mode="priority"
   local label="macOS Priority Locations (~)"
 
   if [ -z "$target" ]; then
-    output="$(
+    raw="$(
       cd "$HOME" 2>/dev/null && du -sh \
         Library/Caches \
         Library/Developer \
@@ -132,7 +134,7 @@ do_measure() {
         .npm \
         .cache \
         .gradle \
-        .cocoapods 2>/dev/null | sort -rh | head -n "$top"
+        .cocoapods 2>&1
     )"
   else
     mode="drilldown"
@@ -145,19 +147,31 @@ do_measure() {
       exit 1
     fi
     if [ -d "$target" ]; then
-      output="$(
+      raw="$(
         find -H "$target" -mindepth 1 -maxdepth 1 -print0 2>/dev/null \
-          | xargs -0 du -sh -- 2>/dev/null \
-          | sort -rh \
-          | head -n "$top"
+          | xargs -0 du -sh -- 2>&1
       )"
+      list_errors="$(find -H "$target" -mindepth 1 -maxdepth 1 2>&1 >/dev/null | wc -l | tr -d ' ')"
     else
-      output="$(du -sh -- "$target" 2>/dev/null)"
+      raw="$(du -sh -- "$target" 2>&1)"
     fi
   fi
 
+  # du error lines start with "du: " and never appear among the items; size lines feed sort and top
+  output="$(printf '%s\n' "$raw" | LC_ALL=C grep -a -v -e '^du: ' -e '^$' | sort -rh | head -n "$top")"
+  local errors ignore_missing=0 skipped_count
+  if [ "$mode" = "priority" ]; then
+    ignore_missing=1
+  fi
+  errors="$(printf '%s\n' "$raw" | LC_ALL=C grep -a '^du: ')"
+  skipped_count="$(printf '%s\n' "$errors" | awk -v ign="$ignore_missing" '
+    /^du: / && !(ign == 1 && /No such file or directory/) { n++ }
+    END { print n + 0 }
+  ')"
+  skipped_count=$((skipped_count + list_errors))
+
   if [ "$JSON_MODE" -eq 1 ]; then
-    printf '{"mode":"%s","rootPath":"%s","items":[' "$(json_escape "$mode")" "$(json_escape "$label")"
+    printf '{"mode":"%s","rootPath":"%s","skippedCount":%s,"items":[' "$(json_escape "$mode")" "$(json_escape "$label")" "$skipped_count"
     local first=1
     printf '%s\n' "$output" | {
       while IFS=$'\t' read -r sz pth; do
@@ -176,6 +190,9 @@ do_measure() {
     printf '%s\n' "$output"
   else
     printf '(no readable items or permission denied)\n'
+  fi
+  if [ "$skipped_count" -gt 0 ]; then
+    printf 'Note: %s items could not be read, so sizes or matches may be incomplete. Full Disk Access for the terminal app (System Settings > Privacy & Security) gives full numbers.\n' "$skipped_count"
   fi
 }
 
@@ -466,6 +483,10 @@ do_duplicates() {
   local skipped_names
   skipped_names="$(find -H "$target" -type f -path "$odd" -print0 2>/dev/null | tr -dc '\0' | wc -c | tr -d ' ')"
 
+  # Folders that find cannot read are counted as skipped
+  local find_errors
+  find_errors="$(find -H "$target" -type f 2>&1 >/dev/null | wc -l | tr -d ' ')"
+
   local candidates
   candidates="$(
     printf '%s\n' "$all_files" | awk -F '\t' '
@@ -486,9 +507,18 @@ do_duplicates() {
   hashed="$(printf '%s\n' "$candidates" | while IFS=$'\t' read -r fsize fdate fpath; do
     [ -z "$fpath" ] && continue
     h="$(md5 -q -- "$fpath" 2>/dev/null || true)"
-    [ -z "$h" ] && continue
+    if [ -z "$h" ]; then
+      printf '__MD5_UNREADABLE__\n'
+      continue
+    fi
     printf '%s\t%s\t%s\t%s\n' "$h" "$fsize" "$fdate" "$fpath"
   done)"
+
+  # Unreadable files come out of the subshell as marker rows: count them, then remove them before grouping
+  local md5_skipped skipped_count
+  md5_skipped="$(printf '%s\n' "$hashed" | awk '$0 == "__MD5_UNREADABLE__" { n++ } END { print n + 0 }')"
+  hashed="$(printf '%s\n' "$hashed" | awk -F '\t' '$0 != "__MD5_UNREADABLE__" && NF >= 4 { print }')"
+  skipped_count=$((find_errors + md5_skipped))
 
   # Exact groups: largest size first, then hash, then path (members of one group stay adjacent)
   local exact_out
@@ -565,8 +595,8 @@ do_duplicates() {
   similar_out="$(printf '%s\n' "$similar_raw" | grep -v -x '__SIMILAR_TRUNCATED__[01]' || true)"
 
   if [ "$JSON_MODE" -eq 1 ]; then
-    printf '{"rootPath":"%s","minSizeMB":%s,"scannedFiles":%s,"fileCapReached":%s,"skippedNames":%s,"similarPairsTruncated":%s,"exactDuplicateFiles":[' \
-      "$(json_escape "$target")" "$min_mb_out" "$scanned_count" "$file_cap_reached" "$skipped_names" "$similar_trunc"
+    printf '{"rootPath":"%s","minSizeMB":%s,"scannedFiles":%s,"fileCapReached":%s,"skippedNames":%s,"skippedCount":%s,"similarPairsTruncated":%s,"exactDuplicateFiles":[' \
+      "$(json_escape "$target")" "$min_mb_out" "$scanned_count" "$file_cap_reached" "$skipped_names" "$skipped_count" "$similar_trunc"
     local first=1
     printf '%s\n' "$exact_out" | {
       while IFS=$'\t' read -r h fsize fdate fpath; do
@@ -636,6 +666,9 @@ do_duplicates() {
   fi
   if [ "$skipped_names" -gt 0 ]; then
     printf 'Note: %s file(s) skipped because their names contain a tab or newline; the result is incomplete.\n' "$skipped_names"
+  fi
+  if [ "$skipped_count" -gt 0 ]; then
+    printf 'Note: %s items could not be read, so sizes or matches may be incomplete. Full Disk Access for the terminal app (System Settings > Privacy & Security) gives full numbers.\n' "$skipped_count"
   fi
   if [ "$similar_trunc" = true ]; then
     printf 'Note: similar-name pair list truncated (limit 200 pairs, 25 files per name group); the result is incomplete.\n'
