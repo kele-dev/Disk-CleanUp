@@ -8,7 +8,6 @@ Mark `- [-]` to suggest rejecting an item permanently; the skill asks you to con
 - [ ] IC-017 P1 Security: Static read-only checkers in test-skills.ps1 are bypassed by double-quoted $(...), backslash escapes, PS redirections, and .NET file APIs
 - [ ] IC-021 P1 DX/CI-CD/dependencies: No CI/CD workflow runs Windows and macOS tests or static linters automatically
 - [ ] IC-024 P1 Observability & ops: Test runners count environment-skipped security checks (bash -n, NTFS junction test) as PASS with no skipped counter
-- [ ] IC-018 P1 Stability: audit.sh do_duplicates has no file cap, silently drops file names with newlines, emits invalid JSON for min_mb like 01, and shows mdls page counts only for exact matches
 - [ ] IC-023 P1 Stability: audit.ps1 Get-ShadowStorageNote can deadlock on stdout/stderr pipes, lacks a timeout, and misparses non-English vssadmin output
 - [ ] IC-026 P1 Observability & ops: audit.ps1 Duplicates swallows access and hash errors, omits SimilarPairsTruncated in text mode, and accepts -MaxFiles <= 0
 - [ ] IC-029 P1 Performance: audit.ps1 Priority Measure traverses %LOCALAPPDATA%\Temp and six nested caches twice
@@ -27,7 +26,6 @@ Mark `- [-]` to suggest rejecting an item permanently; the skill asks you to con
 - [ ] IC-044 P2 New features: Proposal: Add read-only LargeFiles / large-files helper mode to locate oversized individual files in one pass
 - [ ] IC-045 P2 New features: Proposal: Add read-only scan-safe / ScanSafe pre-deletion dry-run preview action to audit.sh and audit.ps1
 - [ ] IC-046 P2 New features: Proposal: Add Scheduled Task check to audit.ps1 CheckApp
-- [ ] IC-030 P2 Observability & ops: audit.sh measure and duplicates silently swallow macOS TCC / Full Disk Access and I/O errors with zero skippedCount or warnings
 - [ ] IC-031 P2 Performance: Duplicates hashes full multi-GB files without partial-byte prefiltering
 - [ ] IC-022 P2 Stability: Recycle Bin COM fallback in audit.ps1 reads $item.Size as 0 B and never releases COM objects
 - [ ] IC-033 P2 Code quality & tests: Both helper scripts exceed 500 lines with monolithic ~170-206 line action functions

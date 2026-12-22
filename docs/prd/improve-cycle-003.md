@@ -107,6 +107,34 @@ Bundle ID block: when `mdfind` succeeds with empty output and `mdutil -s / 2>/de
 - `shellcheck` (`ubuntu-latest`): `shellcheck --severity=error skills/mac-cleanup/scripts/audit.sh tests/test-mac-audit.sh`.
 - `README.md`, "Validation & tests": add `/bin/bash tests/test-mac-audit.sh` to the macOS block, one sentence on what it covers, and one sentence saying that GitHub Actions runs all checks on pull requests and pushes to `main`.
 
+## Task 5 (IC-018): harden `do_duplicates`
+
+Added 2026-12-23 after the user asked to continue with the remaining items. The constraints for `audit.sh` above apply. Files: `audit.sh`, `skills/mac-cleanup/SKILL.md`, `tests/test-mac-audit.sh`.
+
+1. Signature `duplicates <dir> [min_mb] [max_files] [--json]`, `max_files` default 5000 (same as `audit.ps1 -MaxFiles`). A value that is not a positive integer prints an error to stderr and exits 1. Update `usage`.
+2. Normalize `min_mb` for output with awk `%.10g`, so `01` prints as `1` and the JSON stays valid.
+3. Paths that contain a tab or a newline cannot pass through the tab-separated pipeline. Exclude them in `find` with `! -path "$odd"` where `odd=$'*[\t\n]*'`, and count them in a second `find ... -path "$odd" -print0 | tr -dc '\0' | wc -c`. Report the count; never drop files silently.
+4. Sort eligible files by size, largest first (`LC_ALL=C sort`), then keep the first `max_files`. When more were eligible, set `fileCapReached`.
+5. Order exact groups by size (largest first), then hash, then path. Files of one group stay adjacent.
+6. When the awk similar-name step hits `max_pairs` or a group is larger than `max_group`, set `similarPairsTruncated`. Pass the flag out of awk on its own marker line and remove that line before the pairs are printed.
+7. Move the `mdls` page count from exact matches to similar-name pairs, in a helper `page_count <path>` that prints a number or nothing. Call `mdls` only for these extensions, in any letter case: pdf, doc, docx, ppt, pptx, pages, key, rtf.
+8. JSON gains `"scannedFiles":N`, `"fileCapReached":true|false`, `"skippedNames":N`, `"similarPairsTruncated":true|false`, and per pair `"pagesA"` and `"pagesB"` (number or `null`). Existing keys keep their names and types.
+9. Text mode prints one `Note:` line for each of: file cap reached (names the cap and says to narrow the folder or raise `max_files`), skipped names, truncated pairs. No note when there is nothing to report.
+10. `SKILL.md` line 108: say that a `Note:` line means the result is incomplete and must be passed on to the user. No other change.
+
+Tests to add: `min_mb` `01` gives valid JSON with `minSizeMB` 1; a file with a newline and one with a tab in the name give `skippedNames` 2, and a normal duplicate pair in the same folder is still found; `max_files` 2 on a folder with 3 eligible files sets `fileCapReached` true and keeps the two largest; the default run has it false; `max_files` `0` and `abc` exit 1; two groups of different size print the larger one first; 30 same-stem files with different content set `similarPairsTruncated` true; the text run prints the matching `Note:` lines, and a clean folder prints none; a stub `mdls` that prints `7` gives `pagesA` 7 for a `.pdf` pair and `null` for a `.bin` pair.
+
+## Task 6 (IC-030): report unreadable folders in `measure` and `duplicates`
+
+Same files as Task 5, committed separately.
+
+1. `measure`: run `du` with `2>&1`. Lines that start with `du: ` are errors, all other lines are sizes. Ignore `No such file or directory` errors in priority mode, because not every priority folder exists. Count the rest as `skippedCount`. In drill-down mode, an unreadable target folder itself also counts as 1. Use `LC_ALL=C grep -a` for the split. Error lines must never appear among the items.
+2. `duplicates`: `skippedCount` is the number of `find` error lines (`find ... 2>&1 >/dev/null | wc -l`) plus the number of files that `md5` could not read.
+3. JSON gains `"skippedCount":N`. Text mode prints, only when N is above 0: `Note: N items could not be read, so sizes or matches may be incomplete. Full Disk Access for the terminal app (System Settings > Privacy & Security) gives full numbers.`
+4. `SKILL.md` line 54: name the `Note:` line and `skippedCount` next to the existing Full Disk Access advice.
+
+Tests to add (SKIP when run as root): a `chmod 000` subfolder gives `skippedCount` 1 or more in `measure` and `duplicates`, still lists the readable items, and prints the note; no item path starts with `du:`; an unreadable target folder gives `skippedCount` 1 or more; a clean folder gives 0 and no note; priority mode with a fixture home that lacks most folders gives 0.
+
 ## Task 4: state files
 
 Written after tasks 1-3 pass, from the re-validation results.
