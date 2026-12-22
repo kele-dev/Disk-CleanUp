@@ -179,6 +179,12 @@ do_measure() {
   fi
 }
 
+# List entries up to three levels below an install root, as paths relative to it.
+# Covers vendor subfolders such as Setapp; never opens an .app bundle.
+list_install_entries() {
+  ( cd "$1" 2>/dev/null && find . -mindepth 1 -maxdepth 3 -name '*.app' -prune -print -o -print 2>/dev/null )
+}
+
 do_check_app() {
   if [ "${#ARGS[@]}" -lt 2 ]; then
     printf 'ERROR: check-app requires <name>\n' >&2
@@ -216,23 +222,21 @@ do_check_app() {
     warnings="${warnings}Could not read /Applications"$'\n'
   fi
 
-  local dir ls_out entry app_matches
-  for dir in "/Applications" "/Applications/Utilities" "$HOME/Applications" "/System/Applications" "/System/Applications/Utilities"; do
+  local dir entries entry app_matches
+  for dir in "/Applications" "$HOME/Applications" "/System/Applications"; do
     if [ -d "$dir" ]; then
-      if ls_out="$(ls -- "$dir" 2>/dev/null)"; then
-        entry="$(printf '%s\n' "$ls_out" | grep -iF -- "$name" || true)"
-        if [ -n "$entry" ]; then
-          found=1
-          app_matches="$(printf '%s\n' "$entry" | while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            printf '[AppDir] %s/%s\n' "$dir" "$line"
-          done)"
-          if [ -n "$app_matches" ]; then
-            matches="${matches}${app_matches}"$'\n'
-          fi
-        fi
-      else
-        warnings="${warnings}Could not read ${dir}"$'\n'
+      if ! entries="$(list_install_entries "$dir")"; then
+        warnings="${warnings}Could not read all of ${dir}"$'\n'
+      fi
+      # Relative paths keep the root itself (such as the user name in $HOME) out of the match
+      entry="$(printf '%s\n' "$entries" | sed 's|^\./||' | grep -iF -- "$name" | head -n 20)"
+      if [ -n "$entry" ]; then
+        found=1
+        app_matches="$(printf '%s\n' "$entry" | while IFS= read -r line; do
+          [ -z "$line" ] && continue
+          printf '[AppDir] %s/%s\n' "$dir" "$line"
+        done)"
+        matches="${matches}${app_matches}"$'\n'
       fi
     fi
   done
@@ -255,6 +259,13 @@ do_check_app() {
               if [ -n "$md_matches" ]; then
                 matches="${matches}${md_matches}"$'\n'
               fi
+            else
+              case "$(mdutil -s / 2>/dev/null)" in
+                *"Indexing enabled"*) ;;
+                *)
+                  warnings="${warnings}Spotlight indexing is not confirmed as enabled; an empty mdfind result proves nothing"$'\n'
+                  ;;
+              esac
             fi
           else
             warnings="${warnings}mdfind query failed for ${bundle_id}"$'\n'
@@ -264,6 +275,8 @@ do_check_app() {
         fi
         ;;
     esac
+  else
+    warnings="${warnings}No bundle ID given; Spotlight was not checked"$'\n'
   fi
 
   local cli_path

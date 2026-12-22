@@ -124,7 +124,7 @@ Type `/mac-cleanup` (macOS), `/win-cleanup` (Windows), or `/linux-cleanup` (Linu
 - Leftover Linux app configs/data in `~/.config` and `~/.local/share`
 - Docker containers, images, and build cache (`docker system prune`, when `docker info` succeeds)
 - System package-manager/journal/Flatpak/Snap cleanup commands on Linux (always provided to the user for manual `sudo`, with `apt-get --dry-run autoremove` previewed first)
-- Any leftover whose uninstall check returns `AMBIGUOUS`
+- Any leftover whose uninstall check returns `AMBIGUOUS`, which on macOS includes every app whose bundle ID is unknown
 
 ## Validation & tests
 
