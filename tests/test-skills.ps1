@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $script:Passed = 0
 $script:Failed = 0
+$script:Skipped = 0
 
 function Assert-True {
     param(
@@ -15,6 +16,12 @@ function Assert-True {
     if (-not $Condition) {
         throw "Assertion failed: $Message"
     }
+}
+
+# Ends the current check as skipped; it counts as neither passed nor failed
+function Skip-Check {
+    param([string]$Reason)
+    throw "SKIP: $Reason"
 }
 
 function Run-Check {
@@ -27,8 +34,14 @@ function Run-Check {
         $script:Passed++
         Write-Output "PASS: $Name"
     } catch {
-        $script:Failed++
-        Write-Output "FAIL: $Name — $($_.Exception.Message)"
+        $message = $_.Exception.Message
+        if ($message.StartsWith('SKIP: ', [StringComparison]::Ordinal)) {
+            $script:Skipped++
+            Write-Output "SKIP: $Name — $($message.Substring(6))"
+        } else {
+            $script:Failed++
+            Write-Output "FAIL: $Name — $message"
+        }
     }
 }
 
@@ -377,6 +390,17 @@ function Test-PowerShellSyntax {
 }
 
 # --- Static checker self-tests (Review Focus #5) ---
+Run-Check 'Skipped checks are counted as skipped, not as passed' {
+    $before = @($script:Passed, $script:Failed, $script:Skipped)
+    $output = @(Run-Check 'probe' { Skip-Check 'probe reason' })
+    $after = @($script:Passed, $script:Failed, $script:Skipped)
+    $script:Skipped = $before[2]
+    Assert-True ($after[0] -eq $before[0]) "Expected a skipped check not to count as passed"
+    Assert-True ($after[1] -eq $before[1]) "Expected a skipped check not to count as failed"
+    Assert-True ($after[2] -eq ($before[2] + 1)) "Expected the skipped counter to increase by 1"
+    Assert-True ($output[0].StartsWith('SKIP: probe')) "Expected a SKIP line, got: $($output[0])"
+}
+
 Run-Check 'Static PowerShell read-only checker ignores comments and catches executable Remove-Item' {
     $safeComment = "# Never call Remove-Item or Clear-RecycleBin here`nWrite-Output 'ok'"
     $hitsSafe = @(Find-BannedPowerShellCommands -CodeText $safeComment)
@@ -628,7 +652,7 @@ Run-Check 'skills/mac-cleanup/scripts/audit.sh passes bash -n syntax check (when
     }
 
     if ($null -eq $workingBash) {
-        Write-Output "INFO: no runnable bash interpreter available in this environment; skipping bash -n syntax check"
+        Skip-Check 'no runnable bash interpreter available in this environment'
     } else {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $workingBash
@@ -707,7 +731,7 @@ Run-Check 'docs/improvement/GOALS.md reflects multi-OS macOS + Windows + Linux s
 }
 
 Write-Output ""
-Write-Output "Summary: $script:Passed passed, $script:Failed failed"
+Write-Output "Summary: $script:Passed passed, $script:Failed failed, $script:Skipped skipped"
 if ($script:Failed -gt 0) {
     exit 1
 }

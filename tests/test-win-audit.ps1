@@ -8,6 +8,7 @@ $AuditScript = Join-Path $RepoRoot 'skills\win-cleanup\scripts\audit.ps1'
 
 $script:Passed = 0
 $script:Failed = 0
+$script:Skipped = 0
 
 function Invoke-Audit {
     param(
@@ -62,6 +63,12 @@ function Assert-True {
     }
 }
 
+# Ends the current check as skipped; it counts as neither passed nor failed
+function Skip-TestCase {
+    param([string]$Reason)
+    throw "SKIP: $Reason"
+}
+
 function Run-TestCase {
     param(
         [string]$Name,
@@ -72,8 +79,14 @@ function Run-TestCase {
         $script:Passed++
         Write-Output "PASS: $Name"
     } catch {
-        $script:Failed++
-        Write-Output "FAIL: $Name — $($_.Exception.Message)"
+        $message = $_.Exception.Message
+        if ($message.StartsWith('SKIP: ', [StringComparison]::Ordinal)) {
+            $script:Skipped++
+            Write-Output "SKIP: $Name — $($message.Substring(6))"
+        } else {
+            $script:Failed++
+            Write-Output "FAIL: $Name — $message"
+        }
     }
 }
 
@@ -198,9 +211,9 @@ try {
     # 5. Measure junction / reparse point safety
     Run-TestCase 'Measure skips reparse points / junctions without double-counting' {
         if ($null -eq $JunctionPath) {
-            Write-Output "INFO: Junction creation skipped by environment; verifying non-junction measurement"
             $res = Invoke-Audit @('-Action', 'Measure', '-Path', $JunctionRoot, '-Json')
             Assert-True ($res.ExitCode -eq 0) "Expected exit 0"
+            Skip-TestCase 'junction could not be created; only the non-junction measurement was checked'
         } else {
             $res = Invoke-Audit @('-Action', 'Measure', '-Path', $JunctionRoot, '-Json')
             Assert-True ($res.ExitCode -eq 0) "Expected exit 0, got $($res.ExitCode). StdErr: $($res.StdErr)"
@@ -451,8 +464,7 @@ try {
 
         $mk = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'mklink', '/J', ('"' + $innerLink + '"'), ('"' + $DelTarget + '"')) -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $TempRoot 'mklink.out') -RedirectStandardError (Join-Path $TempRoot 'mklink.err')
         if ($mk.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $innerLink)) {
-            Write-Output "INFO: Junction creation skipped by environment; delete-rule test not run"
-            return
+            Skip-TestCase 'junction could not be created; delete rule not tested'
         }
 
         $rd = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'rmdir', '/s', '/q', ('"' + $DelOuter + '"')) -NoNewWindow -Wait -PassThru
@@ -471,7 +483,7 @@ finally {
 }
 
 Write-Output ""
-Write-Output "Summary: $script:Passed passed, $script:Failed failed"
+Write-Output "Summary: $script:Passed passed, $script:Failed failed, $script:Skipped skipped"
 if ($script:Failed -gt 0) {
     exit 1
 }
