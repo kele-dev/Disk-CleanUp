@@ -544,9 +544,9 @@ function Invoke-CheckAppAction {
 
     # 1. Registry Uninstall keys (HKLM, WOW6432Node, HKCU)
     $regRoots = @(
-        @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $false },
-        @{ Path = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $true },
-        @{ Path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $false }
+        @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $false; VerifyAbsence = $false },
+        @{ Path = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $true; VerifyAbsence = $false },
+        @{ Path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Optional = $false; VerifyAbsence = $true }
     )
     foreach ($regEntry in $regRoots) {
         $regRoot = $regEntry.Path
@@ -579,7 +579,18 @@ function Invoke-CheckAppAction {
                 $warnings.Add("Could not read $unreadableSubkeys uninstall subkey(s) under $regRoot")
             }
         } catch [System.Management.Automation.ItemNotFoundException] {
-            if (-not $regEntry.Optional) {
+            $confirmedAbsent = $regEntry.Optional
+            if (-not $confirmedAbsent -and $regEntry.VerifyAbsence) {
+                # A profile with no per-user installs has no HKCU Uninstall key. Accept that
+                # only when the parent key can be read and does not list it.
+                try {
+                    $parentKey = Get-Item -LiteralPath (Split-Path -Path $regRoot -Parent) -ErrorAction Stop
+                    $confirmedAbsent = @($parentKey.GetSubKeyNames()) -notcontains (Split-Path -Path $regRoot -Leaf)
+                } catch {
+                    $confirmedAbsent = $false
+                }
+            }
+            if (-not $confirmedAbsent) {
                 $criticalFailures++
                 $warnings.Add("Could not find $regRoot")
             }
