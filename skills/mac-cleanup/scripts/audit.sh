@@ -11,7 +11,7 @@ usage() {
     '  audit.sh baseline [--json]' \
     '  audit.sh measure [path] [top] [--json]' \
     '  audit.sh check-app <name> [bundle-id] [--json]' \
-    '  audit.sh duplicates <dir> [min_mb] [--json]' >&2
+    '  audit.sh duplicates <dir> [min_mb] [max_files] [--json]' >&2
   exit 1
 }
 
@@ -110,11 +110,13 @@ do_measure() {
   fi
 
   local output=""
+  local raw=""
+  local list_errors=0
   local mode="priority"
   local label="macOS Priority Locations (~)"
 
   if [ -z "$target" ]; then
-    output="$(
+    raw="$(
       cd "$HOME" 2>/dev/null && du -sh \
         Library/Caches \
         Library/Developer \
@@ -132,7 +134,7 @@ do_measure() {
         .npm \
         .cache \
         .gradle \
-        .cocoapods 2>/dev/null | sort -rh | head -n "$top"
+        .cocoapods 2>&1
     )"
   else
     mode="drilldown"
@@ -145,19 +147,31 @@ do_measure() {
       exit 1
     fi
     if [ -d "$target" ]; then
-      output="$(
+      raw="$(
         find -H "$target" -mindepth 1 -maxdepth 1 -print0 2>/dev/null \
-          | xargs -0 du -sh -- 2>/dev/null \
-          | sort -rh \
-          | head -n "$top"
+          | xargs -0 du -sh -- 2>&1
       )"
+      list_errors="$(find -H "$target" -mindepth 1 -maxdepth 1 2>&1 >/dev/null | wc -l | tr -d ' ')"
     else
-      output="$(du -sh -- "$target" 2>/dev/null)"
+      raw="$(du -sh -- "$target" 2>&1)"
     fi
   fi
 
+  # du error lines start with "du: " and never appear among the items; size lines feed sort and top
+  output="$(printf '%s\n' "$raw" | LC_ALL=C grep -a -v -e '^du: ' -e '^$' | sort -rh | head -n "$top")"
+  local errors ignore_missing=0 skipped_count
+  if [ "$mode" = "priority" ]; then
+    ignore_missing=1
+  fi
+  errors="$(printf '%s\n' "$raw" | LC_ALL=C grep -a '^du: ')"
+  skipped_count="$(printf '%s\n' "$errors" | awk -v ign="$ignore_missing" '
+    /^du: / && !(ign == 1 && /No such file or directory/) { n++ }
+    END { print n + 0 }
+  ')"
+  skipped_count=$((skipped_count + list_errors))
+
   if [ "$JSON_MODE" -eq 1 ]; then
-    printf '{"mode":"%s","rootPath":"%s","items":[' "$(json_escape "$mode")" "$(json_escape "$label")"
+    printf '{"mode":"%s","rootPath":"%s","skippedCount":%s,"items":[' "$(json_escape "$mode")" "$(json_escape "$label")" "$skipped_count"
     local first=1
     printf '%s\n' "$output" | {
       while IFS=$'\t' read -r sz pth; do
@@ -177,6 +191,15 @@ do_measure() {
   else
     printf '(no readable items or permission denied)\n'
   fi
+  if [ "$skipped_count" -gt 0 ]; then
+    printf 'Note: %s items could not be read, so sizes or matches may be incomplete. Full Disk Access for the terminal app (System Settings > Privacy & Security) gives full numbers.\n' "$skipped_count"
+  fi
+}
+
+# List entries up to three levels below an install root, as paths relative to it.
+# Covers vendor subfolders such as Setapp; never opens an .app bundle.
+list_install_entries() {
+  ( cd "$1" 2>/dev/null && find . -mindepth 1 -maxdepth 3 -name '*.app' -prune -print -o -print 2>/dev/null )
 }
 
 do_check_app() {
@@ -216,23 +239,21 @@ do_check_app() {
     warnings="${warnings}Could not read /Applications"$'\n'
   fi
 
-  local dir ls_out entry app_matches
-  for dir in "/Applications" "/Applications/Utilities" "$HOME/Applications" "/System/Applications" "/System/Applications/Utilities"; do
+  local dir entries entry app_matches
+  for dir in "/Applications" "$HOME/Applications" "/System/Applications"; do
     if [ -d "$dir" ]; then
-      if ls_out="$(ls -- "$dir" 2>/dev/null)"; then
-        entry="$(printf '%s\n' "$ls_out" | grep -iF -- "$name" || true)"
-        if [ -n "$entry" ]; then
-          found=1
-          app_matches="$(printf '%s\n' "$entry" | while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            printf '[AppDir] %s/%s\n' "$dir" "$line"
-          done)"
-          if [ -n "$app_matches" ]; then
-            matches="${matches}${app_matches}"$'\n'
-          fi
-        fi
-      else
-        warnings="${warnings}Could not read ${dir}"$'\n'
+      if ! entries="$(list_install_entries "$dir")"; then
+        warnings="${warnings}Could not read all of ${dir}"$'\n'
+      fi
+      # Relative paths keep the root itself (such as the user name in $HOME) out of the match
+      entry="$(printf '%s\n' "$entries" | sed 's|^\./||' | grep -iF -- "$name" | head -n 20)"
+      if [ -n "$entry" ]; then
+        found=1
+        app_matches="$(printf '%s\n' "$entry" | while IFS= read -r line; do
+          [ -z "$line" ] && continue
+          printf '[AppDir] %s/%s\n' "$dir" "$line"
+        done)"
+        matches="${matches}${app_matches}"$'\n'
       fi
     fi
   done
@@ -255,6 +276,13 @@ do_check_app() {
               if [ -n "$md_matches" ]; then
                 matches="${matches}${md_matches}"$'\n'
               fi
+            else
+              case "$(mdutil -s / 2>/dev/null)" in
+                *"Indexing enabled"*) ;;
+                *)
+                  warnings="${warnings}Spotlight indexing is not confirmed as enabled; an empty mdfind result proves nothing"$'\n'
+                  ;;
+              esac
             fi
           else
             warnings="${warnings}mdfind query failed for ${bundle_id}"$'\n'
@@ -264,6 +292,8 @@ do_check_app() {
         fi
         ;;
     esac
+  else
+    warnings="${warnings}No bundle ID given; Spotlight was not checked"$'\n'
   fi
 
   local cli_path
@@ -362,6 +392,32 @@ do_check_app() {
   fi
 }
 
+# Prints the Spotlight page count for document types that have one; prints nothing otherwise.
+page_count() {
+  local base ext pages mdls_path
+  base="${1##*/}"
+  case "$base" in
+    *.*) ext="$(printf '%s' "${base##*.}" | tr '[:upper:]' '[:lower:]')" ;;
+    *) return 0 ;;
+  esac
+  case "$ext" in
+    pdf|doc|docx|ppt|pptx|pages|key|rtf) ;;
+    *) return 0 ;;
+  esac
+  if ! command -v mdls >/dev/null 2>&1; then
+    return 0
+  fi
+  mdls_path="$1"
+  case "$mdls_path" in
+    -*) mdls_path="./$mdls_path" ;;
+  esac
+  pages="$(mdls -raw -name kMDItemNumberOfPages -- "$mdls_path" 2>/dev/null || true)"
+  case "$pages" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  printf '%s' "$pages"
+}
+
 do_duplicates() {
   if [ "${#ARGS[@]}" -lt 2 ]; then
     printf 'ERROR: duplicates requires <dir>\n' >&2
@@ -376,9 +432,18 @@ do_duplicates() {
   if [ "${#ARGS[@]}" -ge 3 ]; then
     min_mb="${ARGS[2]}"
   fi
+  local max_files="5000"
+  if [ "${#ARGS[@]}" -ge 4 ]; then
+    max_files="${ARGS[3]}"
+  fi
 
   if ! printf '%s' "$min_mb" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
     printf 'ERROR: min_mb must be a non-negative number: %s\n' "$min_mb" >&2
+    exit 1
+  fi
+
+  if ! printf '%s' "$max_files" | awk '/^[0-9]+$/ && $0 + 0 > 0 { ok = 1 } END { exit !ok }'; then
+    printf 'ERROR: max_files must be a positive integer: %s\n' "$max_files" >&2
     exit 1
   fi
 
@@ -387,16 +452,40 @@ do_duplicates() {
     exit 1
   fi
 
-  local min_bytes
+  local min_bytes min_mb_out
   min_bytes="$(awk -v m="$min_mb" 'BEGIN { printf "%.0f", m * 1048576 }')"
+  min_mb_out="$(awk -v m="$min_mb" 'BEGIN { printf "%.10g", m + 0 }')"
 
-  # Collect all eligible files (size, modified date, path) via pipeline (no temp files)
-  local all_files
-  all_files="$(
-    find -H "$target" -type f -print0 2>/dev/null \
-      | xargs -0 stat -f '%z	%Sm	%N' -t '%Y-%m-%d %H:%M' -- 2>/dev/null \
-      | awk -F '\t' -v minb="$min_bytes" '$1 + 0 >= minb + 0 { print }'
+  # Paths with a tab or newline cannot pass through the tab-separated pipeline: skip them and count them
+  local tab odd
+  tab="$(printf '\t')"
+  odd=$'*[\t\n]*'
+
+  # Collect eligible files (size, modified date, path), then keep the largest max_files
+  local eligible_all eligible_count all_files scanned_count
+  eligible_all="$(
+    find -H "$target" -type f ! -path "$odd" -print0 2>/dev/null \
+      | xargs -0 stat -f "%z${tab}%Sm${tab}%N" -t '%Y-%m-%d %H:%M' -- 2>/dev/null \
+      | awk -F '\t' -v minb="$min_bytes" '$1 + 0 >= minb + 0 && NF >= 3 { print }'
   )"
+  eligible_count="$(printf '%s\n' "$eligible_all" | awk -F '\t' 'NF >= 3 { n++ } END { print n + 0 }')"
+  all_files="$(
+    printf '%s\n' "$eligible_all" | LC_ALL=C sort -t "$tab" -k1,1nr -k3,3 \
+      | awk -F '\t' -v cap="$max_files" 'NF >= 3 && ++n <= cap { print }'
+  )"
+  scanned_count="$(printf '%s\n' "$all_files" | awk -F '\t' 'NF >= 3 { n++ } END { print n + 0 }')"
+
+  local file_cap_reached=false
+  if [ "$eligible_count" -gt "$max_files" ]; then
+    file_cap_reached=true
+  fi
+
+  local skipped_names
+  skipped_names="$(find -H "$target" -type f -path "$odd" -print0 2>/dev/null | tr -dc '\0' | wc -c | tr -d ' ')"
+
+  # Folders that find cannot read are counted as skipped
+  local find_errors
+  find_errors="$(find -H "$target" -type f 2>&1 >/dev/null | wc -l | tr -d ' ')"
 
   local candidates
   candidates="$(
@@ -418,10 +507,20 @@ do_duplicates() {
   hashed="$(printf '%s\n' "$candidates" | while IFS=$'\t' read -r fsize fdate fpath; do
     [ -z "$fpath" ] && continue
     h="$(md5 -q -- "$fpath" 2>/dev/null || true)"
-    [ -z "$h" ] && continue
+    if [ -z "$h" ]; then
+      printf '__MD5_UNREADABLE__\n'
+      continue
+    fi
     printf '%s\t%s\t%s\t%s\n' "$h" "$fsize" "$fdate" "$fpath"
   done)"
 
+  # Unreadable files come out of the subshell as marker rows: count them, then remove them before grouping
+  local md5_skipped skipped_count
+  md5_skipped="$(printf '%s\n' "$hashed" | awk '$0 == "__MD5_UNREADABLE__" { n++ } END { print n + 0 }')"
+  hashed="$(printf '%s\n' "$hashed" | awk -F '\t' '$0 != "__MD5_UNREADABLE__" && NF >= 4 { print }')"
+  skipped_count=$((find_errors + md5_skipped))
+
+  # Exact groups: largest size first, then hash, then path (members of one group stay adjacent)
   local exact_out
   exact_out="$(
     printf '%s' "$hashed" | awk -F '\t' '
@@ -435,14 +534,15 @@ do_duplicates() {
           if (i in rows && cnt[key[i]] >= 2) print rows[i]
         }
       }
-    ' | sort
+    ' | LC_ALL=C sort -t "$tab" -k2,2nr -k1,1 -k4,4
   )"
 
   # Detect similar-name non-identical pairs (normalized stem + extension, excluding same-hash pairs, capped at 200)
-  local similar_out
-  similar_out="$(
+  # The awk step prints a marker line that carries the truncation flag; it is removed below.
+  local similar_raw
+  similar_raw="$(
     printf '%s\n__EXACT_SEP__\n%s\n' "$exact_out" "$all_files" | awk -F '\t' '
-      BEGIN { in_files = 0; pair_count = 0; max_pairs = 200; max_group = 25 }
+      BEGIN { in_files = 0; pair_count = 0; max_pairs = 200; max_group = 25; truncated = 0 }
       $0 == "__EXACT_SEP__" { in_files = 1; next }
       !in_files && NF >= 4 { exact_hash[$4] = $1; next }
       in_files && NF >= 3 {
@@ -471,25 +571,32 @@ do_duplicates() {
         for (gk in gcnt) {
           c = gcnt[gk]
           if (c < 2) continue
-          if (c > max_group) c = max_group
+          if (c > max_group) { c = max_group; truncated = 1 }
           for (i = 1; i <= c; i++) {
             for (j = i + 1; j <= c; j++) {
-              if (pair_count >= max_pairs) exit 0
               pa = gpath[gk, i]
               pb = gpath[gk, j]
               if ((pa in exact_hash) && (pb in exact_hash) && exact_hash[pa] == exact_hash[pb]) continue
+              if (pair_count >= max_pairs) { truncated = 1; continue }
               printf "%s\t%s\t%s\t%s\t%s\t%s\n", pa, gsize[gk, i], gdate[gk, i], pb, gsize[gk, j], gdate[gk, j]
               pair_count++
             }
           }
         }
+        printf "__SIMILAR_TRUNCATED__%d\n", truncated
       }
     '
   )"
 
+  local similar_trunc=false similar_out
+  if printf '%s\n' "$similar_raw" | grep -qx '__SIMILAR_TRUNCATED__1'; then
+    similar_trunc=true
+  fi
+  similar_out="$(printf '%s\n' "$similar_raw" | grep -v -x '__SIMILAR_TRUNCATED__[01]' || true)"
+
   if [ "$JSON_MODE" -eq 1 ]; then
-    printf '{"rootPath":"%s","minSizeMB":%s,"exactDuplicateFiles":[' \
-      "$(json_escape "$target")" "$min_mb"
+    printf '{"rootPath":"%s","minSizeMB":%s,"scannedFiles":%s,"fileCapReached":%s,"skippedNames":%s,"skippedCount":%s,"similarPairsTruncated":%s,"exactDuplicateFiles":[' \
+      "$(json_escape "$target")" "$min_mb_out" "$scanned_count" "$file_cap_reached" "$skipped_names" "$skipped_count" "$similar_trunc"
     local first=1
     printf '%s\n' "$exact_out" | {
       while IFS=$'\t' read -r h fsize fdate fpath; do
@@ -507,16 +614,20 @@ do_duplicates() {
         [ -z "$pa" ] && continue
         if [ "$first" -eq 0 ]; then printf ','; fi
         first=0
-        printf '{"pathA":"%s","sizeA":%s,"modifiedA":"%s","pathB":"%s","sizeB":%s,"modifiedB":"%s"}' \
-          "$(json_escape "$pa")" "$sa" "$(json_escape "$da")" \
-          "$(json_escape "$pb")" "$sb" "$(json_escape "$db")"
+        pages_a="$(page_count "$pa")"
+        pages_b="$(page_count "$pb")"
+        if [ -z "$pages_a" ]; then pages_a="null"; fi
+        if [ -z "$pages_b" ]; then pages_b="null"; fi
+        printf '{"pathA":"%s","sizeA":%s,"modifiedA":"%s","pagesA":%s,"pathB":"%s","sizeB":%s,"modifiedB":"%s","pagesB":%s}' \
+          "$(json_escape "$pa")" "$sa" "$(json_escape "$da")" "$pages_a" \
+          "$(json_escape "$pb")" "$sb" "$(json_escape "$db")" "$pages_b"
       done
     }
     printf ']}\n'
     return 0
   fi
 
-  printf '=== Duplicates: %s (min %s MB) ===\n' "$target" "$min_mb"
+  printf '=== Duplicates: %s (min %s MB) ===\n' "$target" "$min_mb_out"
   if [ -z "$exact_out" ]; then
     printf 'Exact MD5 duplicates: none found\n'
   else
@@ -529,20 +640,7 @@ do_duplicates() {
           cur_hash="$h"
           printf '  Hash %s (%s bytes):\n' "$h" "$fsize"
         fi
-        pages=""
-        if command -v mdls >/dev/null 2>&1; then
-          mdls_path="$fpath"
-          case "$mdls_path" in
-            -*) mdls_path="./$mdls_path" ;;
-          esac
-          pages="$(mdls -raw -name kMDItemNumberOfPages -- "$mdls_path" 2>/dev/null || true)"
-          if [ "$pages" = "(null)" ] || [ -z "$pages" ]; then
-            pages=""
-          else
-            pages=", ${pages} pages"
-          fi
-        fi
-        printf '    - %s [%s%s]\n' "$fpath" "$fdate" "$pages"
+        printf '    - %s [%s]\n' "$fpath" "$fdate"
       done
     }
   fi
@@ -553,8 +651,27 @@ do_duplicates() {
     printf 'Similar-name non-identical pairs (user must choose):\n'
     printf '%s\n' "$similar_out" | while IFS=$'\t' read -r pa sa da pb sb db; do
       [ -z "$pa" ] && continue
-      printf '  - %s (%s bytes, %s)  vs  %s (%s bytes, %s)\n' "$pa" "$sa" "$da" "$pb" "$sb" "$db"
+      pages_a="$(page_count "$pa")"
+      pages_b="$(page_count "$pb")"
+      note_a=""
+      note_b=""
+      if [ -n "$pages_a" ]; then note_a=", ${pages_a} pages"; fi
+      if [ -n "$pages_b" ]; then note_b=", ${pages_b} pages"; fi
+      printf '  - %s (%s bytes, %s%s)  vs  %s (%s bytes, %s%s)\n' "$pa" "$sa" "$da" "$note_a" "$pb" "$sb" "$db" "$note_b"
     done
+  fi
+
+  if [ "$file_cap_reached" = true ]; then
+    printf 'Note: file cap reached: %s of %s eligible files were scanned (largest first); the result is incomplete. Narrow the folder or raise max_files.\n' "$scanned_count" "$eligible_count"
+  fi
+  if [ "$skipped_names" -gt 0 ]; then
+    printf 'Note: %s file(s) skipped because their names contain a tab or newline; the result is incomplete.\n' "$skipped_names"
+  fi
+  if [ "$skipped_count" -gt 0 ]; then
+    printf 'Note: %s items could not be read, so sizes or matches may be incomplete. Full Disk Access for the terminal app (System Settings > Privacy & Security) gives full numbers.\n' "$skipped_count"
+  fi
+  if [ "$similar_trunc" = true ]; then
+    printf 'Note: similar-name pair list truncated (limit 200 pairs, 25 files per name group); the result is incomplete.\n'
   fi
 }
 

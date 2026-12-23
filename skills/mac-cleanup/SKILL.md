@@ -51,7 +51,7 @@ wc -l <"$T/mac-cleanup-du.err"
 ls /Applications /Applications/Utilities ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons /Library/PrivilegedHelperTools | grep -i <vendor>
 ```
 
-Large scans can take minutes: give them a long timeout (for example `timeout: 300000` in Claude Code). If the error count is above 0, macOS privacy blocked some folders and their sizes are too low: say so, and mention that giving the terminal app Full Disk Access (System Settings > Privacy & Security) gives full numbers. To go deeper into one folder manually, run `du -xh -d 1 "<folder>" | sort -rh | head -15`.
+Large scans can take minutes: give them a long timeout (for example `timeout: 300000` in Claude Code). If the error count is above 0, or `measure` and `duplicates` print a `Note:` line about items that could not be read (`skippedCount` above 0 in JSON), macOS privacy blocked some folders and their sizes or matches are too low: say so, and mention that giving the terminal app Full Disk Access (System Settings > Privacy & Security) gives full numbers. To go deeper into one folder manually, run `du -xh -d 1 "<folder>" | sort -rh | head -15`.
 
 ## 3. Delete safe items without asking
 
@@ -64,7 +64,7 @@ These regenerate or belong to apps that are gone. Measure each with `du -sh "<pa
 - Xcode device support: `~/Library/Developer/Xcode/iOS DeviceSupport` (re-created when a device connects), and unavailable simulators with `xcrun simctl delete unavailable`. Run `xcrun` only when `xcode-select -p` and `xcrun --find simctl` both succeed; otherwise macOS opens a developer-tools install dialog.
 - Leftovers of an app that is confirmed uninstalled (see the check below): its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Preferences/<bundle-id>.plist`. Use exact folder names only. A group container shared by a vendor's apps (such as Adobe or Microsoft `UBF8T346G9.Office`) is a leftover only when no app of that vendor remains; otherwise handle it under step 5.
 
-Before deleting any app's leftovers, prove the app is uninstalled using `bash "<skill-dir>/scripts/audit.sh" check-app "<name>" "<bundle-id>"` (only auto-delete on `Verdict: NOT_FOUND`; treat `AMBIGUOUS` as step 5). Manual fallback searches by name and by bundle ID in every install location, including subfolders such as `/Applications/Setapp` and `~/Applications/JetBrains Toolbox`:
+Before deleting any app's leftovers, prove the app is uninstalled using `bash "<skill-dir>/scripts/audit.sh" check-app "<name>" "<bundle-id>"` (only auto-delete on `Verdict: NOT_FOUND`; treat `AMBIGUOUS` as step 5; a call without a bundle ID can never return `NOT_FOUND`, so pass the bundle ID when known). Manual fallback searches by name and by bundle ID in every install location, including subfolders such as `/Applications/Setapp` and `~/Applications/JetBrains Toolbox`:
 
 ```bash
 find /Applications ~/Applications /System/Applications -maxdepth 3 -iname "*<name>*.app" 2>/dev/null
@@ -105,7 +105,7 @@ Trash: show the size of `~/.Trash` and its largest items, and empty it only when
 
 Docker: when `docker info` succeeds, show `docker system df` and ask before `docker system prune`; it removes stopped containers, dangling images and build cache. Never delete `Docker.raw` directly.
 
-Duplicates: run `bash "<skill-dir>/scripts/audit.sh" duplicates "$HOME/Downloads" 1`, or compare only files of equal size (group them with `stat -f '%z %N'`) and hash those with `md5 -q`; only byte-identical files are duplicates. Files with similar names but different hashes are versions or other people's documents: list them with size, page count (`mdls -raw -name kMDItemNumberOfPages`) and date, and let the user choose. Never pick for them.
+Duplicates: run `bash "<skill-dir>/scripts/audit.sh" duplicates "$HOME/Downloads" 1`, or compare only files of equal size (group them with `stat -f '%z %N'`) and hash those with `md5 -q`; only byte-identical files are duplicates. Files with similar names but different hashes are versions or other people's documents: list them with size, page count (`mdls -raw -name kMDItemNumberOfPages`) and date, and let the user choose. Never pick for them. A `Note:` line in the output means the result is incomplete and must be passed on to the user.
 
 ## 6. Files in /Applications or /Library (need sudo)
 

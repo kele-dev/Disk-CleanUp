@@ -1,20 +1,16 @@
 # Improvement Dashboard
 
-Date: 2026-12-21 (cycle 002)
+Date: 2026-12-23 (cycle 003)
 
 Tick `[x]` to pre-select an item for the next cycle's phase 3. Ticks are suggestions; the skill still asks you.
 Mark `- [-]` to suggest rejecting an item permanently; the skill asks you to confirm before it marks anything `rejected`.
 
 - [ ] IC-017 P1 Security: Static read-only checkers in test-skills.ps1 are bypassed by double-quoted $(...), backslash escapes, PS redirections, and .NET file APIs
-- [ ] IC-021 P1 DX/CI-CD/dependencies: No CI/CD workflow runs Windows and macOS tests or static linters automatically
 - [ ] IC-024 P1 Observability & ops: Test runners count environment-skipped security checks (bash -n, NTFS junction test) as PASS with no skipped counter
-- [ ] IC-018 P1 Stability: audit.sh do_duplicates has unbounded O(N^2) scan, BWK awk {4} bug, tab/newline and 01 JSON corruption, hash sorting, and misplaced mdls page counts
-- [ ] IC-022 P1 Stability: Recycle Bin folder sizing returns 0 B, win-cleanup SKILL.md $env: paths fail under Bash/cmd, and wuauserv lacks try/finally
 - [ ] IC-023 P1 Stability: audit.ps1 Get-ShadowStorageNote can deadlock on stdout/stderr pipes, lacks a timeout, and misparses non-English vssadmin output
-- [ ] IC-025 P1 Code quality & tests: audit.sh has zero runtime/integration tests (no tests/test-mac-audit.sh)
-- [ ] IC-026 P1 Observability & ops: audit.ps1 Duplicates swallows access/hash errors, hides -MaxFiles truncation, omits SimilarPairsTruncated in text mode, and accepts -MaxFiles <= 0
+- [ ] IC-026 P1 Observability & ops: audit.ps1 Duplicates swallows access and hash errors, omits SimilarPairsTruncated in text mode, and accepts -MaxFiles <= 0
 - [ ] IC-029 P1 Performance: audit.ps1 Priority Measure traverses %LOCALAPPDATA%\Temp and six nested caches twice
-- [ ] IC-027 P1 Code quality & tests: test-win-audit.ps1 leaves Priority Measure, CheckApp -Id, text output, and -MaxFiles untested
+- [ ] IC-027 P1 Code quality & tests: test-win-audit.ps1 leaves Priority Measure, single-file Measure, positive CheckApp -Id, and most text output untested
 - [ ] IC-032 P1 Performance: audit.ps1 Get-DirectorySizeSafe allocates FileInfo[]/DirectoryInfo[] arrays per directory instead of streaming
 - [ ] IC-034 P1 DX/CI-CD/dependencies: Missing .editorconfig, .shellcheckrc, and PSScriptAnalyzerSettings.psd1
 - [ ] IC-035 P2 New features: Proposal: Add LaunchAgents, LaunchDaemons, and pkgutil checks to audit.sh check-app
@@ -28,9 +24,9 @@ Mark `- [-]` to suggest rejecting an item permanently; the skill asks you to con
 - [ ] IC-043 P2 New features: Proposal: Add read-only -BeforeFreeBytes / --before-free-bytes delta comparison to Baseline / baseline
 - [ ] IC-044 P2 New features: Proposal: Add read-only LargeFiles / large-files helper mode to locate oversized individual files in one pass
 - [ ] IC-045 P2 New features: Proposal: Add read-only scan-safe / ScanSafe pre-deletion dry-run preview action to audit.sh and audit.ps1
-- [ ] IC-046 P2 New features: Proposal: Implement winget, Scoop/Chocolatey, and Scheduled Task checks in audit.ps1 CheckApp as specified
-- [ ] IC-030 P2 Observability & ops: audit.sh silently swallows macOS TCC / Full Disk Access and I/O errors with zero skippedCount or warnings
+- [ ] IC-046 P2 New features: Proposal: Add Scheduled Task check to audit.ps1 CheckApp
 - [ ] IC-031 P2 Performance: Duplicates hashes full multi-GB files without partial-byte prefiltering
+- [ ] IC-022 P2 Stability: Recycle Bin COM fallback in audit.ps1 reads $item.Size as 0 B and never releases COM objects
 - [ ] IC-033 P2 Code quality & tests: Both helper scripts exceed 500 lines with monolithic ~170-206 line action functions
 
 ## Format

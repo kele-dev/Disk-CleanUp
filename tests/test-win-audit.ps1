@@ -262,9 +262,9 @@ try {
         }
 
         if ($criticalReadable) {
-            Assert-True ($obj.Verdict -eq 'NOT_FOUND') "Expected NOT_FOUND when critical sources are readable, got $($obj.Verdict)"
+            Assert-True ($obj.Verdict -eq 'NOT_FOUND') "Expected NOT_FOUND when critical sources are readable, got $($obj.Verdict). Warnings: $(@($obj.Warnings) -join '; ')"
         } else {
-            Assert-True ($obj.Verdict -eq 'AMBIGUOUS') "Expected fail-closed AMBIGUOUS when critical sources are restricted, got $($obj.Verdict)"
+            Assert-True ($obj.Verdict -eq 'AMBIGUOUS') "Expected fail-closed AMBIGUOUS when critical sources are restricted, got $($obj.Verdict). Warnings: $(@($obj.Warnings) -join '; ')"
             Assert-True (@($obj.Warnings).Count -ge 1) "Expected warnings explaining restricted install sources"
         }
     }
