@@ -6,7 +6,6 @@ Tick `[x]` to pre-select an item for the next cycle's phase 3. Ticks are suggest
 Mark `- [-]` to suggest rejecting an item permanently; the skill asks you to confirm before it marks anything `rejected`.
 
 - [ ] IC-017 P1 Security: Static read-only checkers in test-skills.ps1 are bypassed by double-quoted $(...), backslash escapes, PS redirections, and .NET file APIs
-- [ ] IC-021 P1 DX/CI-CD/dependencies: No CI/CD workflow runs Windows and macOS tests or static linters automatically
 - [ ] IC-024 P1 Observability & ops: Test runners count environment-skipped security checks (bash -n, NTFS junction test) as PASS with no skipped counter
 - [ ] IC-023 P1 Stability: audit.ps1 Get-ShadowStorageNote can deadlock on stdout/stderr pipes, lacks a timeout, and misparses non-English vssadmin output
 - [ ] IC-026 P1 Observability & ops: audit.ps1 Duplicates swallows access and hash errors, omits SimilarPairsTruncated in text mode, and accepts -MaxFiles <= 0
