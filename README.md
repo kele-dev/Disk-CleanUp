@@ -105,9 +105,9 @@ Type `/mac-cleanup` (macOS), `/win-cleanup` (Windows), or `/linux-cleanup` (Linu
 ## Safety rules summary
 
 ### Deleted without asking
-- **macOS:** installer caches, non-running app caches under `~/Library/Caches` (skipping `com.apple.*`, `CloudKit`, `com.apple.bird`), `~/Library/Logs`, package manager caches (npm, Homebrew, Gradle, non-model `~/.cache`), Xcode DerivedData/CoreSimulator/iOS DeviceSupport/unavailable simulators (guarded so missing Xcode never triggers install dialogs), and leftovers of apps confirmed `NOT_FOUND` (including subfolders like Setapp/JetBrains Toolbox and Spotlight-verified bundle IDs). Each item is measured first, checked with `ls -ld`, and deleted with its full path in quotes (`rm --` only for symlinks, never `sudo`).
-- **Windows:** non-locked files in `$env:TEMP` and `%LOCALAPPDATA%\CrashDumps`, non-running app cache subfolders (`Cache`, `Code Cache`, `GPUCache`, `DawnCache`) excluding Windows/cloud/driver/browser folders, package manager caches (`npm-cache`, `pnpm-cache`, `Yarn\Cache`, `pip\cache`, `uv\cache`, `NuGet\v3-cache`, `.gradle\caches`), and leftovers of apps confirmed `NOT_FOUND` across Registry Uninstall, Appx, Program Files (with vendor subfolders), Scoop, Chocolatey, winget, CLI, processes, and services. Folders are deleted with `rmdir /s /q`, which never follows junctions or symlinks.
-- **Linux & WSL:** caches under `~/.cache` of tools not running (`pip`, `pypoetry`, `yarn`, `go-build`, `thumbnails`, closed browser caches), `~/.npm/_cacache`, `~/.gradle/caches`, `~/.cargo/registry/cache`, and `pnpm store prune`, `go clean -cache`, `pip cache purge` where installed. Never deletes under `/` outside `$HOME`, `~/.config`, or `~/.local/share` without asking.
+- **macOS:** installer caches, non-running app caches under `~/Library/Caches` (skipping `com.apple.*`, `CloudKit`, `com.apple.bird`), `~/Library/Logs`, package manager caches (npm, Homebrew, Gradle, non-model `~/.cache`), Xcode DerivedData/CoreSimulator/iOS DeviceSupport/unavailable simulators (guarded so missing Xcode never triggers install dialogs), and leftovers of apps confirmed `NOT_FOUND` (including subfolders like Setapp/JetBrains Toolbox and Spotlight-verified bundle IDs). Each item is measured first, checked with `ls -ld`, and deleted with its full path in single quotes, so a `$` in a name cannot point the command at another folder (`rm --` only for symlinks, never `sudo`).
+- **Windows:** non-locked files in `$env:TEMP` and `%LOCALAPPDATA%\CrashDumps`, non-running app cache subfolders (`Cache`, `Code Cache`, `GPUCache`, `DawnCache`) excluding Windows/cloud/driver/browser folders, package manager caches (`npm-cache`, `pnpm-cache`, `Yarn\Cache`, `pip\cache`, `uv\cache`, `NuGet\v3-cache`, `.gradle\caches`), and leftovers of apps confirmed `NOT_FOUND` across Registry Uninstall, Appx, Program Files (with vendor subfolders), Scoop, Chocolatey, winget, CLI, processes, and services. Folders are deleted with `rmdir /s /q`, which never follows junctions or symlinks, and with a quoting that keeps `$`, `&` and `,` in a name from pointing it at another folder. Names with `%` are left to you.
+- **Linux & WSL:** caches under `~/.cache` of tools not running (`pip`, `pypoetry`, `yarn`, `go-build`, `thumbnails`, closed browser caches), `~/.npm/_cacache`, `~/.gradle/caches`, `~/.cargo/registry/cache`, and `pnpm store prune`, `go clean -cache`, `pip cache purge` where installed. Paths are written in full in single quotes, as on macOS. Never deletes under `/` outside `$HOME`, `~/.config`, or `~/.local/share` without asking.
 
 ### Never deleted
 - **macOS:** `/private/var/vm`, `/private/var/folders`, browser profile data, iCloud Drive and other cloud drives (`~/Library/Mobile Documents`, `~/Library/CloudStorage`), Keychains/Mail/Messages/Photos libraries, AI coding agent files and caches (Claude, Codex, Antigravity, OpenCode, omp), and anything under `/System`.
@@ -119,6 +119,7 @@ Type `/mac-cleanup` (macOS), `/win-cleanup` (Windows), or `/linux-cleanup` (Linu
 - Duplicates confirmed only by equal size and identical cryptographic hashes (`md5` on macOS, `SHA-256` on Windows, `md5sum` on Linux)
 - Emptying `~/.Trash` (macOS), the **Recycle Bin** (Windows), or `~/.local/share/Trash` (Linux)
 - AI model and browser-runtime stores (`huggingface`, `ollama`, `lm-studio`, `torch`, `whisper`, `ms-playwright`)
+- JetBrains IDE and Android Studio cache folders, on every OS: they hold Local History, which includes edits that were never committed
 - iPhone and iPad backups on macOS (removed in Finder > Manage Backups, not by deleting folders)
 - Leftover macOS login items (`~/Library/LaunchAgents`) of uninstalled apps (stopped with `launchctl bootout` before deletion; never touches `com.apple.*`)
 - Leftover Linux app configs/data in `~/.config` and `~/.local/share`
@@ -133,18 +134,22 @@ On Windows (PowerShell 5.1+, no external dependencies):
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-skills.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-win-audit.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-delete-rules.ps1
 ```
 
-On macOS / Linux (Bash syntax check for `audit.sh`, then the runtime test suite):
+On macOS / Linux (Bash syntax check for `audit.sh`, then the runtime test suites):
 
 ```bash
 bash -n skills/mac-cleanup/scripts/audit.sh
 /bin/bash tests/test-mac-audit.sh
+/bin/bash tests/test-delete-rules.sh
 ```
 
 `test-skills.ps1` validates YAML frontmatter, safety-guard regression checks across `mac-cleanup`, `win-cleanup`, and `linux-cleanup`, static read-only enforcement on both `audit.ps1` and `audit.sh`, PowerShell AST syntax, and `bash -n` syntax when a runnable Bash interpreter is available. `test-win-audit.ps1` exercises all four `audit.ps1` actions (`Baseline`, `Measure`, `CheckApp`, `Duplicates`) on isolated temporary fixtures.
 
 `test-mac-audit.sh` runs `audit.sh` actions on isolated temporary fixtures and checks their output.
+
+`test-delete-rules.ps1` and `test-delete-rules.sh` run the delete commands written in the `SKILL.md` files on temporary folders with special names (`$`, quotes, `&` and others) and check that nothing else is deleted.
 
 GitHub Actions runs all checks on pull requests and pushes to `main`.
 

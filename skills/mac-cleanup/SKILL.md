@@ -11,6 +11,10 @@ This skill is for macOS only. If `uname -s` does not print `Darwin`, stop: on Li
 
 Prefer the bundled read-only helper script `<skill-dir>/scripts/audit.sh` (where `<skill-dir>` is the folder containing this `SKILL.md`) for consistent measurements, or use the manual bash fallbacks shown below if the script is unavailable.
 
+### Quoting
+
+Put every path and name you read from the disk in **single** quotes, in every command of this skill, and write the path in full from `/`: `'/Users/<user>/Downloads/$old'`. In double quotes the shell expands `$` and backticks, so `"$HOME/Downloads/$old"` becomes `$HOME/Downloads/` and the whole folder is deleted. Write a `'` inside a name as `'\''`. `~` and `$HOME` do not expand in single quotes. Double quotes are only for the fixed paths printed that way in this skill.
+
 ## 1. Baseline
 
 ```bash
@@ -48,39 +52,41 @@ sort -rh "$T/mac-cleanup-du.txt" | head -30
 grep -F "$HOME/Library/Application Support/" "$T/mac-cleanup-du.txt" | sort -rh | head -15
 grep -F "$HOME/Downloads/" "$T/mac-cleanup-du.txt" | sort -rh | head -10
 wc -l <"$T/mac-cleanup-du.err"
-ls /Applications /Applications/Utilities ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons /Library/PrivilegedHelperTools | grep -i <vendor>
+ls /Applications /Applications/Utilities ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons /Library/PrivilegedHelperTools | grep -i '<vendor>'
 ```
 
-Large scans can take minutes: give them a long timeout (for example `timeout: 300000` in Claude Code). If the error count is above 0, or `measure` and `duplicates` print a `Note:` line about items that could not be read (`skippedCount` above 0 in JSON), macOS privacy blocked some folders and their sizes or matches are too low: say so, and mention that giving the terminal app Full Disk Access (System Settings > Privacy & Security) gives full numbers. To go deeper into one folder manually, run `du -xh -d 1 "<folder>" | sort -rh | head -15`.
+Large scans can take minutes: give them a long timeout (for example `timeout: 300000` in Claude Code). If the error count is above 0, or `measure` and `duplicates` print a `Note:` line about items that could not be read (`skippedCount` above 0 in JSON), macOS privacy blocked some folders and their sizes or matches are too low: say so, and mention that giving the terminal app Full Disk Access (System Settings > Privacy & Security) gives full numbers. To go deeper into one folder manually, run `du -xh -d 1 '<full path>' | sort -rh | head -15`.
 
 ## 3. Delete safe items without asking
 
-These regenerate or belong to apps that are gone. Measure each with `du -sh "<path>"` first, then delete it following "How to delete" below, and list each with that size in the report:
+These regenerate or belong to apps that are gone. Measure each with `du -sh '<full path>'` first, then delete it following "How to delete" below, and list each with that size in the report:
 
 - `~/Library/Application Support/Google/GoogleUpdater/crx_cache` (installer cache).
-- `~/Library/Caches/<app>` of apps that are not running (check with `pgrep -il <app name>`, using the app's name rather than its bundle ID; otherwise ask the user to quit the app first), and `~/Library/Logs/*`. Skip `com.apple.*`, `CloudKit` and `com.apple.bird` (iCloud Drive): macOS and iCloud use them.
+- `~/Library/Caches/<app>` of apps that are not running (check with `pgrep -il '<app name>'`, using the app's name rather than its bundle ID; otherwise ask the user to quit the app first), and `~/Library/Logs/*`. Skip `com.apple.*`, `CloudKit` and `com.apple.bird` (iCloud Drive): macOS and iCloud use them.
 - Package manager caches: `~/.npm/_cacache`, subfolders of `~/.cache` whose tool is not running, `~/Library/Caches/Homebrew` (or `brew cleanup` when `command -v brew` finds it), `~/.gradle/caches`. Model and data stores under `~/.cache` (such as `huggingface`, `lm-studio`, `torch`, `whisper` and `ms-playwright`) hold large downloads: handle them under step 5.
 - Xcode: `~/Library/Developer/Xcode/DerivedData`, `~/Library/Developer/CoreSimulator/Caches`.
 - Xcode device support: `~/Library/Developer/Xcode/iOS DeviceSupport` (re-created when a device connects), and unavailable simulators with `xcrun simctl delete unavailable`. Run `xcrun` only when `xcode-select -p` and `xcrun --find simctl` both succeed; otherwise macOS opens a developer-tools install dialog.
 - Leftovers of an app that is confirmed uninstalled (see the check below): its folders in `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Preferences/<bundle-id>.plist`. Use exact folder names only. A group container shared by a vendor's apps (such as Adobe or Microsoft `UBF8T346G9.Office`) is a leftover only when no app of that vendor remains; otherwise handle it under step 5.
 
-Before deleting any app's leftovers, prove the app is uninstalled using `bash "<skill-dir>/scripts/audit.sh" check-app "<name>" "<bundle-id>"` (only auto-delete on `Verdict: NOT_FOUND`; treat `AMBIGUOUS` as step 5; a call without a bundle ID can never return `NOT_FOUND`, so pass the bundle ID when known). Manual fallback searches by name and by bundle ID in every install location, including subfolders such as `/Applications/Setapp` and `~/Applications/JetBrains Toolbox`:
+Never delete these in this step, even when the IDE is closed or uninstalled: `~/Library/Caches/JetBrains`, `~/Library/Caches/Google/AndroidStudio*`, and any other folder in which `find '<full path>' -maxdepth 4 -type d -name LocalHistory` finds something. JetBrains IDEs and Android Studio keep Local History there: earlier versions of the user's files, including edits that were never committed. It does not regenerate, so handle these folders under step 5.
+
+Before deleting any app's leftovers, prove the app is uninstalled using `bash "<skill-dir>/scripts/audit.sh" check-app '<name>' '<bundle-id>'` (only auto-delete on `Verdict: NOT_FOUND`; treat `AMBIGUOUS` as step 5; a call without a bundle ID can never return `NOT_FOUND`, so pass the bundle ID when known). Manual fallback searches by name and by bundle ID in every install location, including subfolders such as `/Applications/Setapp` and `~/Applications/JetBrains Toolbox`:
 
 ```bash
-find /Applications ~/Applications /System/Applications -maxdepth 3 -iname "*<name>*.app" 2>/dev/null
-mdfind "kMDItemCFBundleIdentifier == '<bundle-id>'"
+find /Applications ~/Applications /System/Applications -maxdepth 3 -iname '*<name>*.app' 2>/dev/null
+mdfind 'kMDItemCFBundleIdentifier == "<bundle-id>"'
 mdutil -s /
-pgrep -il <name>
+pgrep -il '<name>'
 ```
 
-Also check `command -v <tool>` and `brew list --formula; brew list --cask` (filtered with `grep -i <name>`) for command-line tools and Homebrew apps. An empty `mdfind` result counts only when `mdutil -s /` says indexing is enabled. Never treat `com.apple.*` folders, `MobileSync` (iPhone backups), `AddressBook`, `CallHistoryDB` or `Knowledge` as leftovers. If you cannot tie a folder to an uninstalled app with certainty, handle it under step 5 (ask first) instead of deleting it.
+Also check `command -v '<tool>'` and `brew list --formula; brew list --cask` (filtered with `grep -i '<name>'`) for command-line tools and Homebrew apps. An empty `mdfind` result counts only when `mdutil -s /` says indexing is enabled. Never treat `com.apple.*` folders, `MobileSync` (iPhone backups), `AddressBook`, `CallHistoryDB` or `Knowledge` as leftovers. If you cannot tie a folder to an uninstalled app with certainty, handle it under step 5 (ask first) instead of deleting it.
 
 ### How to delete
 
 Paths here contain spaces, and one mistake removes the wrong folder. For every item:
 
-1. Show it with `ls -ld "<full path>"`. If the output starts with `l`, it is a symlink: remove only the link with `rm -- "<full path>"`, and never add a trailing slash (on macOS, `rm -rf link/` deletes the contents of the folder the link points to).
-2. Delete it with one command: `rm -rf -- "$HOME/Library/Caches/com.example.app"`. Write the full path in double quotes and use `$HOME`, because `~` does not expand inside quotes.
+1. Show it with `ls -ld '<full path>'`. Go on only if it prints exactly the path you mean; if it prints another path or an error, stop and leave the item. If the output starts with `l`, it is a symlink: remove only the link with `rm -- '<full path>'`, and never add a trailing slash (on macOS, `rm -rf link/` deletes the contents of the folder the link points to).
+2. Delete it with one command: `rm -rf -- '<full path>'`, for example `rm -rf -- '/Users/<user>/Library/Caches/com.example.app'`. Write the path as "Quoting" says.
 3. Never build a path from a variable or a placeholder that could be empty, never `cd` into a folder and delete a relative path, and never use a wildcard after a partial name. If a path would end at a parent folder (such as `~/Library/Caches` or `~/.cache`), stop.
 4. Never use `sudo` in this step. Anything that needs it goes to step 6.
 
@@ -99,7 +105,9 @@ Downloads, Desktop, Documents, Pictures, Movies, project folders, documents of a
 
 iPhone and iPad backups (`~/Library/Application Support/MobileSync/Backup`): show their size and tell the user to remove old ones in Finder (select the device, then Manage Backups) rather than deleting the folders.
 
-Leftover login items: a `~/Library/LaunchAgents/<label>.plist` whose app is confirmed uninstalled (the check in step 3) keeps trying to start a program that is gone. Never touch `com.apple.*` agents. For each candidate, show the exact file with `ls -l "<full path>"` and the program it starts with `plutil -p "<full path>" | grep -A3 -E "Program|ProgramArguments"`; if that program still exists, the agent is not a leftover. List the candidates and ask which to remove. For each one the user names, stop it with `launchctl bootout gui/$(id -u) "<full path>"` (an error that it is not loaded is fine), then delete the file as in "How to delete" in step 3.
+Leftover login items: a `~/Library/LaunchAgents/<label>.plist` whose app is confirmed uninstalled (the check in step 3) keeps trying to start a program that is gone. Never touch `com.apple.*` agents. For each candidate, show the exact file with `ls -l '<full path>'` and the program it starts with `plutil -p '<full path>' | grep -A3 -E "Program|ProgramArguments"`; if that program still exists, the agent is not a leftover. List the candidates and ask which to remove. For each one the user names, stop it with `launchctl bootout gui/$(id -u) '<full path>'` (an error that it is not loaded is fine), then delete the file as in "How to delete" in step 3.
+
+JetBrains and Android Studio caches (step 3): show the size of each version's folder, say that deleting it also deletes Local History (earlier versions of files, including edits that were never committed), and ask. To clear caches but keep Local History, the user can run File > Invalidate Caches in the IDE and leave "Clear file system cache and Local History" unticked.
 
 Trash: show the size of `~/.Trash` and its largest items, and empty it only when the user says so. Items there can still be restored.
 
@@ -111,12 +119,12 @@ Duplicates: run `bash "<skill-dir>/scripts/audit.sh" duplicates "$HOME/Downloads
 
 If the vendor ships an uninstaller (an "Uninstall" app or menu item), suggest it first: it also removes parts you cannot see.
 
-Otherwise list the exact paths with `ls -d` and show them to the user. Write every path in full and in quotes. Never use a wildcard after an app or vendor name: `Microsoft*` also removes Word and Excel. Never leave a placeholder empty: `/Applications/*` removes every app.
+Otherwise list the exact paths with `ls -d` and show them to the user. Write every path in full and in single quotes. Never use a wildcard after an app or vendor name: `Microsoft*` also removes Word and Excel. Never leave a placeholder empty: `/Applications/*` removes every app.
 
 The agent cannot type the password. Give the user one command in a `text` block and tell them to run it in the macOS Terminal app, not in the agent's chat box (shell escapes there, such as `!` in Claude Code, may not accept a password). Include only the paths that `ls -d` showed:
 
 ```text
-sudo rm -rf "/Applications/<Exact App Name>.app" "/Library/LaunchAgents/<exact-label>.plist" "/Library/LaunchDaemons/<exact-label>.plist" "/Library/PrivilegedHelperTools/<exact-label>"
+sudo rm -rf '/Applications/<Exact App Name>.app' '/Library/LaunchAgents/<exact-label>.plist' '/Library/LaunchDaemons/<exact-label>.plist' '/Library/PrivilegedHelperTools/<exact-label>'
 ```
 
 If it prints `Operation not permitted`: System Settings > Privacy & Security > App Management > enable Terminal, quit Terminal with Cmd+Q, reopen, run again. Warn first, in full sentences, that the app stops working and must be reinstalled to use again. Then re-check with `ls` and `pgrep`.
