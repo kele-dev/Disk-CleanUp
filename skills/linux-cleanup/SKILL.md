@@ -17,6 +17,10 @@ grep -qi microsoft /proc/version && echo WSL
 
 If `uname -s` is not `Linux`, stop: on macOS use the `mac-cleanup` skill, and on Windows use the `win-cleanup` skill from the same repository. Use `ID` and `ID_LIKE` to pick the package manager in step 6 (`debian`/`ubuntu`: apt; `fedora`/`rhel`: dnf; `arch`: pacman; `opensuse`: zypper). On WSL, deleting files frees space inside Linux, but Windows gets it back only after the user compacts the WSL disk from Windows: say so in the report.
 
+### Quoting
+
+Put every path and name you read from the disk in **single** quotes, in every command of this skill, and write the path in full from `/`: `'/home/<user>/Downloads/$old'`. In double quotes the shell expands `$` and backticks, so `"$HOME/Downloads/$old"` becomes `$HOME/Downloads/` and the whole folder is deleted. Write a `'` inside a name as `'\''`. `~` and `$HOME` do not expand in single quotes. Double quotes are only for the fixed paths printed that way in this skill.
+
 ## 1. Baseline
 
 ```bash
@@ -43,15 +47,17 @@ du -xh -d 1 /var 2>/dev/null | sort -rh | head -10
 journalctl --disk-usage 2>/dev/null
 ```
 
-The scan can take minutes: give it a long timeout (for example `timeout: 300000` in Claude Code). `-x` keeps it on one filesystem, so mounted drives and network shares are not scanned. If the error count is above 0, some folders could not be read and their sizes are too low: say so. Sizes under `/var` are incomplete without `sudo`; use them only to point at likely system cleanup (package cache, logs, Docker) for step 6. To go deeper into one folder, run `du -xh -d 1 "<folder>" | sort -rh | head -15`.
+The scan can take minutes: give it a long timeout (for example `timeout: 300000` in Claude Code). `-x` keeps it on one filesystem, so mounted drives and network shares are not scanned. If the error count is above 0, some folders could not be read and their sizes are too low: say so. Sizes under `/var` are incomplete without `sudo`; use them only to point at likely system cleanup (package cache, logs, Docker) for step 6. To go deeper into one folder, run `du -xh -d 1 '<full path>' | sort -rh | head -15`.
 
 ## 3. Delete safe items without asking
 
-These are user caches that regenerate. Measure each with `du -sh "<path>"` first, then delete it, and list each with that size in the report:
+These are user caches that regenerate. Measure each with `du -sh '<full path>'` first, then delete it, and list each with that size in the report:
 
-- Subfolders of `~/.cache` whose tool is not running (check with `pgrep -il <tool name>`; otherwise ask the user to quit it first), such as `pip`, `pypoetry`, `yarn`, `go-build`, `thumbnails`, and browser caches (`google-chrome`, `mozilla`, `chromium`) while that browser is closed. Model and data stores under `~/.cache` (such as `huggingface`, `lm-studio`, `torch`, `whisper` and `ms-playwright`) hold large downloads: handle them under step 5.
+- Subfolders of `~/.cache` whose tool is not running (check with `pgrep -il '<tool name>'`; otherwise ask the user to quit it first), such as `pip`, `pypoetry`, `yarn`, `go-build`, `thumbnails`, and browser caches (`google-chrome`, `mozilla`, `chromium`) while that browser is closed. Model and data stores under `~/.cache` (such as `huggingface`, `lm-studio`, `torch`, `whisper` and `ms-playwright`) hold large downloads: handle them under step 5.
 - `~/.npm/_cacache`, `~/.gradle/caches`, and `~/.cargo/registry/cache` (downloaded crate archives; keep `~/.cargo/registry/index` and `~/.cargo/bin`).
 - Package stores with their own prune command, when the tool is installed: `pnpm store prune`, `go clean -cache` (not `-modcache`, which other projects may need offline), `pip cache purge`.
+
+Never delete these in this step, even when the IDE is closed or uninstalled: `~/.cache/JetBrains`, `~/.cache/Google/AndroidStudio*`, and any other folder in which `find '<full path>' -maxdepth 4 -type d -name LocalHistory` finds something. JetBrains IDEs and Android Studio keep Local History there: earlier versions of the user's files, including edits that were never committed. It does not regenerate, so handle these folders under step 5.
 
 Never delete under `/` outside your home folder in this step, and never touch `~/.config` or `~/.local/share` here: on Linux they hold settings and data, not caches.
 
@@ -59,8 +65,8 @@ Never delete under `/` outside your home folder in this step, and never touch `~
 
 Paths can contain spaces, and one mistake removes the wrong folder. For every item:
 
-1. Show it with `ls -ld "<full path>"`. If the output starts with `l`, it is a symlink: remove only the link with `rm -- "<full path>"`, and never add a trailing slash (`rm -rf link/` deletes the contents of the folder the link points to, on Linux as on macOS).
-2. Delete it with one command: `rm -rf -- "$HOME/.cache/pip"`. Write the full path in double quotes and use `$HOME`, because `~` does not expand inside quotes.
+1. Show it with `ls -ld '<full path>'`. Go on only if it prints exactly the path you mean; if it prints another path or an error, stop and leave the item. If the output starts with `l`, it is a symlink: remove only the link with `rm -- '<full path>'`, and never add a trailing slash (`rm -rf link/` deletes the contents of the folder the link points to, on Linux as on macOS).
+2. Delete it with one command: `rm -rf -- '<full path>'`, for example `rm -rf -- '/home/<user>/.cache/pip'`. Write the path as "Quoting" says.
 3. Never build a path from a variable or a placeholder that could be empty, never `cd` into a folder and delete a relative path, and never use a wildcard after a partial name. If a path would end at a parent folder (such as `~/.cache`, `~/.config` or `$HOME`), stop.
 4. Never use `sudo` in this step. Anything that needs it goes to step 6.
 
@@ -79,9 +85,11 @@ Downloads, Desktop, Documents, Pictures, Videos, Music, project folders, documen
 
 Trash: show the size of `~/.local/share/Trash` and its largest items, and empty it only when the user says so (`gio trash --empty` when `gio` exists). Items there can still be restored.
 
-Leftovers of uninstalled apps in `~/.config/<app>` and `~/.local/share/<app>`: they hold settings and data, so ask. First check the app is really gone with `command -v <app>`, `pgrep -il <app>`, the package manager (`dpkg -l | grep -i <app>`, `rpm -qa | grep -i <app>` or `pacman -Qs <app>`), `flatpak list` and `snap list` when those exist, and `find ~ /opt -maxdepth 3 -iname "*<app>*.AppImage" 2>/dev/null`. If you cannot tie a folder to an uninstalled app with certainty, say so in the table.
+Leftovers of uninstalled apps in `~/.config/<app>` and `~/.local/share/<app>`: they hold settings and data, so ask. First check the app is really gone with `command -v '<app>'`, `pgrep -il '<app>'`, the package manager (`dpkg -l | grep -i '<app>'`, `rpm -qa | grep -i '<app>'` or `pacman -Qs '<app>'`), `flatpak list` and `snap list` when those exist, and `find ~ /opt -maxdepth 3 -iname '*<app>*.AppImage' 2>/dev/null`. If you cannot tie a folder to an uninstalled app with certainty, say so in the table.
 
 Model stores under `~/.cache` (step 3): show their size and ask; they take long to download again.
+
+JetBrains and Android Studio caches (step 3): show the size of each version's folder, say that deleting it also deletes Local History (earlier versions of files, including edits that were never committed), and ask. To clear caches but keep Local History, the user can run File > Invalidate Caches in the IDE and leave "Clear file system cache and Local History" unticked.
 
 Docker: when `docker info` succeeds, show `docker system df` and ask before `docker system prune`; it removes stopped containers, dangling images and build cache. Never delete files under `/var/lib/docker` directly.
 
@@ -106,7 +114,7 @@ sudo journalctl --vacuum-time=2weeks
 flatpak uninstall --unused
 ```
 
-`apt-get autoremove` can remove old kernels and packages the user installed as dependencies. Run `apt-get --dry-run autoremove` yourself first (it needs no `sudo` and changes nothing), show the user the list, and give `sudo apt-get autoremove` only after they have seen it. For Snap, list disabled old revisions with `snap list --all | awk '$NF ~ /disabled/'` and give one `sudo snap remove "<name>" --revision=<rev>` line per revision, written in full. Never write a wildcard or an empty placeholder in these commands.
+`apt-get autoremove` can remove old kernels and packages the user installed as dependencies. Run `apt-get --dry-run autoremove` yourself first (it needs no `sudo` and changes nothing), show the user the list, and give `sudo apt-get autoremove` only after they have seen it. For Snap, list disabled old revisions with `snap list --all | awk '$NF ~ /disabled/'` and give one `sudo snap remove '<name>' --revision=<rev>` line per revision, written in full. Never write a wildcard or an empty placeholder in these commands.
 
 ## 7. Report
 

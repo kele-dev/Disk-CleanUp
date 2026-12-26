@@ -22,6 +22,9 @@ jobs:
       - name: Run test-win-audit.ps1
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-win-audit.ps1
+      - name: Run test-delete-rules.ps1
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-delete-rules.ps1
 
   macos:
     runs-on: macos-26-intel
@@ -34,6 +37,18 @@ jobs:
         run: /bin/bash -n skills/mac-cleanup/scripts/audit.sh
       - name: Run test-mac-audit.sh
         run: /bin/bash tests/test-mac-audit.sh
+      - name: Run test-delete-rules.sh
+        run: /bin/bash tests/test-delete-rules.sh
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run test-delete-rules.sh
+        run: /bin/bash tests/test-delete-rules.sh
 
   shellcheck:
     runs-on: ubuntu-latest
@@ -43,4 +58,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Run shellcheck
-        run: shellcheck --severity=error skills/mac-cleanup/scripts/audit.sh tests/test-mac-audit.sh
+        run: shellcheck --severity=error skills/mac-cleanup/scripts/audit.sh tests/test-mac-audit.sh tests/test-delete-rules.sh
